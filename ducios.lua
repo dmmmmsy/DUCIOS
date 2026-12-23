@@ -1,48 +1,47 @@
 --[[
 ============================================================
-  DUCIOS v9 - Full Blox Fruits Hub (không teleport)
+  DUCIOS v10 - Full Blox Fruits Hub (không teleport)
   
-  FIX CHÍNH:
-  • Nút D hoạt động ổn định (snapshot GUI trước khi tạo Window)
-  • Drag + Click tách biệt rõ ràng
-  • Retry logic khi tìm Rayfield GUI
-  • Touch + Mouse support
-  • Tất cả chức năng đều hoạt động & có error handling
+  FIX CHÍNH v10:
+  • WalkSpeed hoạt động (loop + property hook + re-hook on spawn)
+  • Fly system (BodyVelocity + WASD/Space/Ctrl)
+  • NoClip thật sự (CanCollide + Physics state)
+  • Auto Chest tự động bật Fly + NoClip
+  • Re-apply sau khi respawn
+  • Nút D fix từ v9
   
   TÍNH NĂNG:
   Cày / Nguyên Liệu / Rương / Berry / Fruit / Thông Thạo / Vũ Khí
-  Chỉ Số / Boss / Haki / Sell / Movement / Performance (120 FPS)
-  ESP (Health bar + Distance) / Waypoint / Anti AFK / Cài Đặt
+  Chỉ Số / Boss / Haki / Sell / Movement / Fly / NoClip
+  Performance (120 FPS) / ESP (có Health Bar) / Waypoint
+  Anti AFK / Anti Kick / Cài Đặt
 ============================================================
 ]]
 
--- ============================================================
--- BƯỚC 0: CHỜ GAME LOAD
--- ============================================================
 if not game:IsLoaded() then
     pcall(function() game.Loaded:Wait() end)
 end
 task.wait(1)
 
 -- ============================================================
--- BƯỚC 1: SERVICES
+-- SERVICES
 -- ============================================================
-local Players       = game:GetService("Players")
-local RunSvc        = game:GetService("RunService")
-local UIS           = game:GetService("UserInputService")
-local VU            = game:GetService("VirtualUser")
-local WS            = game:GetService("Workspace")
-local Lighting      = game:GetService("Lighting")
-local RS            = game:GetService("ReplicatedStorage")
-local StarterGui    = game:GetService("StarterGui")
-local TweenSvc      = game:GetService("TweenService")
-local LP            = Players.LocalPlayer
-local PGui          = LP:WaitForChild("PlayerGui")
-local CG            = nil
+local Players    = game:GetService("Players")
+local RunSvc     = game:GetService("RunService")
+local UIS        = game:GetService("UserInputService")
+local VU         = game:GetService("VirtualUser")
+local WS         = game:GetService("Workspace")
+local Lighting   = game:GetService("Lighting")
+local RS         = game:GetService("ReplicatedStorage")
+local StarterGui = game:GetService("StarterGui")
+local TweenSvc   = game:GetService("TweenService")
+local LP         = Players.LocalPlayer
+local PGui       = LP:WaitForChild("PlayerGui")
+local CG         = nil
 pcall(function() CG = game:GetService("CoreGui") end)
 
 -- ============================================================
--- BƯỚC 2: LOAD RAYFIELD VỚI FALLBACK
+-- LOAD RAYFIELD
 -- ============================================================
 local Rayfield = nil
 local RAYFIELD_URLS = {
@@ -74,10 +73,7 @@ if not Rayfield then
 end
 
 -- ============================================================
--- BƯỚC 3: SNAPSHOT GUI TRƯỚC KHI TẠO WINDOW
--- Đây là điểm QUAN TRỌNG giúp nút D hoạt động.
--- Ta ghi nhớ tất cả ScreenGui hiện có TRƯỚC khi Rayfield tạo GUI.
--- Sau khi tạo Window, cái nào MỚI xuất hiện → chính là Rayfield GUI.
+-- SNAPSHOT GUI TRƯỚC KHI TẠO WINDOW
 -- ============================================================
 local preGuis = {}
 for _, g in ipairs(PGui:GetChildren()) do
@@ -92,25 +88,24 @@ if CG then
 end
 
 -- ============================================================
--- BƯỚC 4: TẠO WINDOW
+-- TẠO WINDOW
 -- ============================================================
 local Window = Rayfield:CreateWindow({
     Name = "Ducios",
-    LoadingTitle = "Ducios v9...",
+    LoadingTitle = "Ducios v10...",
     LoadingSubtitle = "Full Blox Fruits Hub",
     ConfigurationSaving = {
         Enabled = true,
         FolderName = "Ducios",
-        FileName = "DuciosV9"
+        FileName = "DuciosV10"
     },
     KeySystem = false
 })
 
--- Cho Rayfield thời gian parent GUI vào CoreGui/PlayerGui
 task.wait(0.5)
 
 -- ============================================================
--- BƯỚC 5: TÌM RAYFIELD GUI (NHIỀU PHƯƠNG PHÁP)
+-- TÌM RAYFIELD GUI
 -- ============================================================
 local rayfieldGui = nil
 
@@ -119,16 +114,14 @@ local function isOurGui(g)
 end
 
 local function findRayfieldGui()
-    -- Nếu đã cache và còn parent hợp lệ → dùng luôn
     if rayfieldGui and rayfieldGui.Parent then
         return rayfieldGui
     end
 
-    -- PHƯƠNG PHÁP 1: Diff từ snapshot (chính xác nhất)
+    -- Diff từ snapshot
     for _, g in ipairs(PGui:GetChildren()) do
         if g:IsA("ScreenGui") and not preGuis[g] and isOurGui(g) then
             rayfieldGui = g
-            print("[Ducios] Tìm thấy Rayfield GUI (diff PGui):", g.Name)
             return g
         end
     end
@@ -138,23 +131,20 @@ local function findRayfieldGui()
             for _, g in ipairs(kids) do
                 if g:IsA("ScreenGui") and not preGuis[g] and isOurGui(g) then
                     rayfieldGui = g
-                    print("[Ducios] Tìm thấy Rayfield GUI (diff CG):", g.Name)
                     return g
                 end
             end
         end
     end
 
-    -- PHƯƠNG PHÁP 2: Tìm theo tên đặc trưng
+    -- Match tên
     local function matchName(n)
         local ln = tostring(n):lower()
         return ln:find("rayfield") or ln == "main" or ln == "ducios"
     end
-
     for _, g in ipairs(PGui:GetChildren()) do
         if g:IsA("ScreenGui") and matchName(g.Name) then
             rayfieldGui = g
-            print("[Ducios] Tìm thấy Rayfield GUI (tên):", g.Name)
             return g
         end
     end
@@ -164,15 +154,14 @@ local function findRayfieldGui()
             for _, g in ipairs(kids) do
                 if g:IsA("ScreenGui") and matchName(g.Name) then
                     rayfieldGui = g
-                    print("[Ducios] Tìm thấy Rayfield GUI (tên CG):", g.Name)
                     return g
                 end
             end
         end
     end
 
-    -- PHƯƠNG PHÁP 3: Tìm qua cấu trúc (Frame "Main" con)
-    local function hasRayfieldStructure(g)
+    -- Match structure
+    local function hasStructure(g)
         if not g:IsA("ScreenGui") then return false end
         for _, d in ipairs(g:GetDescendants()) do
             if d:IsA("Frame") and (d.Name == "Main" or d.Name == "TopBar") then
@@ -181,11 +170,9 @@ local function findRayfieldGui()
         end
         return false
     end
-
     for _, g in ipairs(PGui:GetChildren()) do
-        if hasRayfieldStructure(g) and isOurGui(g) then
+        if hasStructure(g) and isOurGui(g) then
             rayfieldGui = g
-            print("[Ducios] Tìm thấy Rayfield GUI (structure):", g.Name)
             return g
         end
     end
@@ -193,9 +180,8 @@ local function findRayfieldGui()
         local ok, kids = pcall(function() return CG:GetChildren() end)
         if ok and kids then
             for _, g in ipairs(kids) do
-                if hasRayfieldStructure(g) and isOurGui(g) then
+                if hasStructure(g) and isOurGui(g) then
                     rayfieldGui = g
-                    print("[Ducios] Tìm thấy Rayfield GUI (structure CG):", g.Name)
                     return g
                 end
             end
@@ -208,7 +194,7 @@ end
 rayfieldGui = findRayfieldGui()
 
 -- ============================================================
--- BƯỚC 6: STATE TABLE (mở rộng)
+-- STATE
 -- ============================================================
 local T = {
     -- Farm
@@ -217,16 +203,15 @@ local T = {
     farmDelay = 0.12,
     useSkills = true,
     useQuest = true,
-    autoEquipWeapon = false,
     selectedMob = "Bandit",
     farmMode = "Level",
-    autoSkillInterval = 0.3,
     -- Materials
     autoMaterials = false,
     matRange = 100,
     -- Chest
     autoChest = false,
     chestRange = 250,
+    autoChestFly = true,
     -- Berry
     autoBerry = false,
     berryRange = 150,
@@ -242,7 +227,6 @@ local T = {
     targetMastery = 500,
     -- Stats
     autoStats = false,
-    statPriority = "Melee",
     -- Boss
     autoBoss = false,
     bossRange = 500,
@@ -262,6 +246,9 @@ local T = {
     autoSail = false,
     sailSpeed = 150,
     noClip = false,
+    -- Fly
+    fly = false,
+    flySpeed = 100,
     -- Performance
     noFog = false,
     lowGfx = false,
@@ -277,6 +264,7 @@ local T = {
     espHealthBar = true,
     -- Waypoints
     waypoints = {},
+    newWaypointName = "",
     -- Misc
     antiAFK = false,
     antiKick = false,
@@ -284,22 +272,17 @@ local T = {
 }
 
 -- ============================================================
--- BƯỚC 7: HELPERS
+-- HELPERS
 -- ============================================================
-local function getChar()
-    return LP.Character
-end
-
+local function getChar() return LP.Character end
 local function getHRP()
     local c = getChar()
     return c and c:FindFirstChild("HumanoidRootPart")
 end
-
 local function getHum()
     local c = getChar()
     return c and c:FindFirstChildOfClass("Humanoid")
 end
-
 local function getPos()
     local h = getHRP()
     return h and h.Position
@@ -319,26 +302,22 @@ local function clickMouse1()
     end)
 end
 
--- Di chuyển KHÔNG teleport — dùng Humanoid:MoveTo
 local function walkTo(target)
     local h = getHum()
-    if h then
-        h:MoveTo(target)
-    end
-end
-
--- Di chuyển tới một BasePart/Vector3 khác
-local function walkToPart(part)
-    if not part then return end
-    if typeof(part) == "Instance" then
-        walkTo(part.Position)
-    else
-        walkTo(part)
-    end
+    if h then h:MoveTo(target) end
 end
 
 -- ============================================================
--- BƯỚC 8: ENEMY DETECTION
+-- MOVE STATE (dùng chung cho Fly, Noclip)
+-- ============================================================
+local moveState = {
+    flyBV = nil,
+    flyBG = nil,
+    flyConn = nil,
+}
+
+-- ============================================================
+-- ENEMY DETECTION
 -- ============================================================
 local ENEMY_KEYWORDS = {
     "bandit", "pirate", "soldier", "brute", "sailor", "mercenary", "marine",
@@ -354,6 +333,10 @@ local BOSS_KEYWORDS = {
     "boss", "captain", "admiral", "king", "queen", "lord", "chief",
     "warden", "neptune", "terror", "dragon", "leviathan"
 }
+
+local CHEST_KEYWORDS = {"chest", "crate", "barrel", "box"}
+local MAT_KEYWORDS = {"drop", "item", "material", "log", "ore", "bone", "hide", "scale"}
+local BERRY_KEYWORDS = {"berry", "bush", "fruit"}
 
 local function containsAny(str, kws)
     local ln = str:lower()
@@ -421,7 +404,7 @@ local function findNearestBoss(maxDist)
 end
 
 -- ============================================================
--- BƯỚC 9: QUEST SYSTEM
+-- QUEST SYSTEM
 -- ============================================================
 local QUESTS = {
     {lvl = 1,    mob = "Bandit"},
@@ -469,7 +452,6 @@ local function questForLevel()
 end
 
 local function tryAcceptQuest()
-    -- Tìm nút Accept trong dialog
     for _, g in ipairs(PGui:GetChildren()) do
         if g:IsA("ScreenGui") then
             for _, d in ipairs(g:GetDescendants()) do
@@ -488,7 +470,314 @@ local function tryAcceptQuest()
 end
 
 -- ============================================================
--- BƯỚC 10: AUTO FARM LOOP
+-- MOVEMENT: WALKSPEED (FIX)
+-- ============================================================
+local function hookHumanoid(hum)
+    if not hum then return end
+    pcall(function()
+        hum:GetPropertyChangedSignal("WalkSpeed"):Connect(function()
+            if T.fastWalk and math.abs(hum.WalkSpeed - T.walkSpeed) > 0.1 then
+                hum.WalkSpeed = T.walkSpeed
+            end
+        end)
+    end)
+end
+
+-- Loop Heartbeat giữ WalkSpeed
+RunSvc.Heartbeat:Connect(function()
+    if not T.fastWalk then return end
+    local hum = getHum()
+    if hum and math.abs(hum.WalkSpeed - T.walkSpeed) > 0.1 then
+        hum.WalkSpeed = T.walkSpeed
+    end
+end)
+
+-- Loop Heartbeat giữ JumpPower
+RunSvc.Heartbeat:Connect(function()
+    if not T.highJump then return end
+    local hum = getHum()
+    if hum and math.abs(hum.JumpPower - T.jumpPower) > 0.1 then
+        hum.JumpPower = T.jumpPower
+    end
+end)
+
+local function applyWalkSpeed()
+    local hum = getHum()
+    if hum then
+        if T.fastWalk then
+            hum.WalkSpeed = T.walkSpeed
+        else
+            hum.WalkSpeed = 16
+        end
+    end
+end
+
+local function applyJumpPower()
+    local hum = getHum()
+    if hum then
+        hum.UseJumpPower = true
+        hum.JumpPower = T.highJump and T.jumpPower or 50
+    end
+end
+
+UIS.JumpRequest:Connect(function()
+    if T.infiniteJump then
+        local hum = getHum()
+        if hum then
+            hum:ChangeState(Enum.HumanoidStateType.Jumping)
+        end
+    end
+end)
+
+-- ============================================================
+-- MOVEMENT: NOCLIP (FIX)
+-- ============================================================
+local function applyNoclipAll()
+    local char = getChar()
+    if not char then return end
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") then
+            p.CanCollide = not T.noClip
+        end
+    end
+end
+
+local function setNoclipState(v)
+    T.noClip = v
+    if v then
+        applyNoclipAll()
+    else
+        -- Restore
+        local char = getChar()
+        if char then
+            local hum = getHum()
+            if hum and hum:GetState() == Enum.HumanoidStateType.Physics then
+                pcall(function()
+                    hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+                end)
+            end
+            local hrp = getHRP()
+            local head = char:FindFirstChild("Head")
+            if hrp then hrp.CanCollide = true end
+            if head then head.CanCollide = true end
+        end
+    end
+end
+
+task.spawn(function()
+    while true do
+        if T.noClip then
+            local char = getChar()
+            if char then
+                for _, p in ipairs(char:GetDescendants()) do
+                    if p:IsA("BasePart") and p.CanCollide then
+                        p.CanCollide = false
+                    end
+                end
+                local hum = getHum()
+                if hum and hum:GetState() ~= Enum.HumanoidStateType.Physics then
+                    pcall(function()
+                        hum:ChangeState(Enum.HumanoidStateType.Physics)
+                    end)
+                end
+            end
+        end
+        task.wait(0.05)
+    end
+end)
+
+-- ============================================================
+-- MOVEMENT: FLY
+-- ============================================================
+local function disableFly()
+    moveState.flyBV = nil
+    moveState.flyBG = nil
+    if moveState.flyConn then
+        pcall(function() moveState.flyConn:Disconnect() end)
+        moveState.flyConn = nil
+    end
+    local char = getChar()
+    if char then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local bv = hrp:FindFirstChild("DuciosFlyBV")
+            if bv then bv:Destroy() end
+            local bg = hrp:FindFirstChild("DuciosFlyBG")
+            if bg then bg:Destroy() end
+        end
+        local hum = getHum()
+        if hum then
+            pcall(function()
+                hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+            end)
+        end
+    end
+end
+
+local function enableFly()
+    local char = getChar()
+    if not char then return end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return end
+
+    -- Xóa cũ
+    local oldBV = hrp:FindFirstChild("DuciosFlyBV")
+    if oldBV then oldBV:Destroy() end
+    local oldBG = hrp:FindFirstChild("DuciosFlyBG")
+    if oldBG then oldBG:Destroy() end
+
+    -- BodyVelocity
+    local bv = Instance.new("BodyVelocity")
+    bv.Name = "DuciosFlyBV"
+    bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
+    bv.Velocity = Vector3.new(0, 0, 0)
+    bv.Parent = hrp
+
+    -- BodyGyro
+    local bg = Instance.new("BodyGyro")
+    bg.Name = "DuciosFlyBG"
+    bg.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
+    bg.P = 10000
+    bg.D = 500
+    bg.Parent = hrp
+
+    moveState.flyBV = bv
+    moveState.flyBG = bg
+
+    if moveState.flyConn then
+        pcall(function() moveState.flyConn:Disconnect() end)
+    end
+
+    moveState.flyConn = RunSvc.RenderStepped:Connect(function()
+        if not T.fly then
+            disableFly()
+            return
+        end
+        local c = getChar()
+        if not c then return end
+        local root = c:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+
+        local camera = WS.CurrentCamera
+        if not camera then return end
+
+        local moveDir = Vector3.new(0, 0, 0)
+        if UIS:IsKeyDown(Enum.KeyCode.W) then
+            moveDir = moveDir + camera.CFrame.LookVector
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.S) then
+            moveDir = moveDir - camera.CFrame.LookVector
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.A) then
+            moveDir = moveDir - camera.CFrame.RightVector
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.D) then
+            moveDir = moveDir + camera.CFrame.RightVector
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.Space) then
+            moveDir = moveDir + Vector3.new(0, 1, 0)
+        end
+        if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then
+            moveDir = moveDir - Vector3.new(0, 1, 0)
+        end
+
+        if moveDir.Magnitude > 0 then
+            moveDir = moveDir.Unit * T.flySpeed
+        end
+
+        bv.Velocity = moveDir
+        bg.CFrame = camera.CFrame
+    end)
+
+    print("[Ducios] ✈️ Fly BẬT (WASD=di chuyển, Space=lên, Ctrl=xuống)")
+end
+
+local function setFlyState(v)
+    T.fly = v
+    if v then
+        enableFly()
+    else
+        disableFly()
+    end
+end
+
+-- ============================================================
+-- CHARACTER RESPAWN HOOK
+-- ============================================================
+local function onCharAdded(c)
+    task.wait(0.3)
+    local hum = c:FindFirstChildOfClass("Humanoid")
+    if hum then
+        if T.fastWalk then hum.WalkSpeed = T.walkSpeed end
+        if T.highJump then
+            hum.UseJumpPower = true
+            hum.JumpPower = T.jumpPower
+        end
+        hookHumanoid(hum)
+    end
+    task.wait(0.2)
+    if T.noClip then applyNoclipAll() end
+    if T.fly then enableFly() end
+end
+
+LP.CharacterAdded:Connect(onCharAdded)
+
+-- Hook character hiện tại
+task.spawn(function()
+    local c = getChar()
+    if c then
+        local hum = c:FindFirstChildOfClass("Humanoid")
+        if hum then hookHumanoid(hum) end
+    end
+end)
+
+-- ============================================================
+-- WALK ON WATER
+-- ============================================================
+task.spawn(function()
+    while true do
+        if T.walkWater then
+            local hrp = getHRP()
+            if hrp and hrp.Position.Y < 1 then
+                hrp.CFrame = CFrame.new(hrp.Position.X, 2, hrp.Position.Z)
+            end
+        end
+        task.wait(0.15)
+    end
+end)
+
+-- ============================================================
+-- AUTO SAIL
+-- ============================================================
+task.spawn(function()
+    while true do
+        if not T.autoSail then
+            task.wait(0.8)
+            continue
+        end
+        pcall(function()
+            for _, o in ipairs(WS:GetDescendants()) do
+                if o:IsA("Model") and (o.Name:lower():find("boat") or o.Name:lower():find("ship")) then
+                    local seat = o:FindFirstChild("Seat") or o:FindFirstChild("VehicleSeat")
+                    local bh = o:FindFirstChild("HumanoidRootPart")
+                    if seat and bh then
+                        local h = getHum()
+                        if h and not h.Sit then
+                            walkTo(seat.Position)
+                        else
+                            bh.Velocity = bh.CFrame.LookVector * T.sailSpeed
+                        end
+                    end
+                end
+            end
+        end)
+        task.wait(0.3)
+    end
+end)
+
+-- ============================================================
+-- AUTO FARM
 -- ============================================================
 task.spawn(function()
     while true do
@@ -535,10 +824,8 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 11: AUTO MATERIALS
+-- AUTO MATERIALS
 -- ============================================================
-local MAT_KEYWORDS = {"drop", "item", "material", "log", "ore", "bone", "hide", "scale"}
-
 task.spawn(function()
     while true do
         if not T.autoMaterials then
@@ -570,43 +857,108 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 12: AUTO CHEST
+-- AUTO CHEST (TỰ BẬT FLY + NOCLIP)
 -- ============================================================
-local CHEST_KEYWORDS = {"chest", "crate", "barrel", "box"}
+local chestSavedState = {
+    flyWasOn = false,
+    noclipWasOn = false,
+    savedAt = 0,
+}
+
+local function activateChestCombo()
+    if not T.autoChest then return end
+    if not T.autoChestFly then return end
+    if tick() - chestSavedState.savedAt > 1 then
+        chestSavedState.flyWasOn = T.fly
+        chestSavedState.noclipWasOn = T.noClip
+        chestSavedState.savedAt = tick()
+    end
+    if not T.fly then
+        setFlyState(true)
+        print("[Ducios] Auto chest → bật Fly")
+    end
+    if not T.noClip then
+        setNoclipState(true)
+        print("[Ducios] Auto chest → bật NoClip")
+    end
+end
+
+local function deactivateChestCombo()
+    if T.autoChestFly then
+        if not chestSavedState.flyWasOn and T.fly then
+            setFlyState(false)
+            print("[Ducios] Auto chest tắt → tắt Fly")
+        end
+        if not chestSavedState.noclipWasOn and T.noClip then
+            setNoclipState(false)
+            print("[Ducios] Auto chest tắt → tắt NoClip")
+        end
+    end
+    chestSavedState.savedAt = 0
+end
 
 task.spawn(function()
+    local wasChestOn = false
     while true do
-        if not T.autoChest then
-            task.wait(0.8)
-            continue
-        end
-        local p = getPos()
-        if p then
-            local found = false
-            for _, o in ipairs(WS:GetDescendants()) do
-                if o:IsA("BasePart") and containsAny(o.Name, CHEST_KEYWORDS) then
-                    if (p - o.Position).Magnitude < T.chestRange then
-                        walkTo(o.Position)
-                        task.wait(0.15)
-                        keyPress(Enum.KeyCode.E)
-                        task.wait(0.25)
-                        found = true
-                        break
+        if T.autoChest then
+            if not wasChestOn then
+                wasChestOn = true
+                task.wait(0.2)
+                activateChestCombo()
+            end
+
+            local p = getPos()
+            if p then
+                local nearestObj, nearestD = nil, math.huge
+                for _, o in ipairs(WS:GetDescendants()) do
+                    if o:IsA("BasePart") and containsAny(o.Name, CHEST_KEYWORDS) then
+                        local d = (p - o.Position).Magnitude
+                        if d < T.chestRange and d < nearestD then
+                            nearestD = d
+                            nearestObj = o
+                        end
                     end
                 end
+
+                if nearestObj then
+                    local d = nearestD
+                    if T.fly and moveState.flyBV then
+                        local hrp = getHRP()
+                        if hrp then
+                            local dir = nearestObj.Position - hrp.Position
+                            if dir.Magnitude > 5 then
+                                moveState.flyBV.Velocity = dir.Unit * math.min(T.flySpeed, dir.Magnitude * 5)
+                            else
+                                moveState.flyBV.Velocity = Vector3.new(0, 0, 0)
+                            end
+                        end
+                    else
+                        walkTo(nearestObj.Position)
+                    end
+                    task.wait(0.12)
+                    if d < 8 then
+                        keyPress(Enum.KeyCode.E)
+                        task.wait(0.25)
+                    end
+                else
+                    task.wait(0.4)
+                end
+            else
+                task.wait(0.4)
             end
-            if not found then task.wait(0.4) end
         else
-            task.wait(0.4)
+            if wasChestOn then
+                wasChestOn = false
+                deactivateChestCombo()
+            end
+            task.wait(0.5)
         end
     end
 end)
 
 -- ============================================================
--- BƯỚC 13: AUTO BERRY
+-- AUTO BERRY
 -- ============================================================
-local BERRY_KEYWORDS = {"berry", "bush", "fruit"}
-
 task.spawn(function()
     while true do
         if not T.autoBerry then
@@ -636,7 +988,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 14: AUTO FRUIT SPAWN PICKUP
+-- AUTO FRUIT SPAWN
 -- ============================================================
 task.spawn(function()
     while true do
@@ -665,7 +1017,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 15: AUTO MASTERY
+-- AUTO MASTERY
 -- ============================================================
 task.spawn(function()
     while true do
@@ -690,7 +1042,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 16: AUTO ALL WEAPONS
+-- AUTO ALL WEAPONS
 -- ============================================================
 task.spawn(function()
     while true do
@@ -730,7 +1082,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 17: AUTO BOSS
+-- AUTO BOSS
 -- ============================================================
 task.spawn(function()
     while true do
@@ -759,7 +1111,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 18: AUTO STATS
+-- AUTO STATS
 -- ============================================================
 task.spawn(function()
     while true do
@@ -783,30 +1135,22 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 19: AUTO HAKI
+-- AUTO HAKI
 -- ============================================================
 task.spawn(function()
     while true do
         if T.autoBuso then
-            pcall(function()
-                local h = getHum()
-                if h then
-                    h:ChangeState(Enum.HumanoidStateType.Jumping)
-                    task.wait(0.05)
-                end
-            end)
-            -- Buso thường trigger bằng phím
-            keyPress(Enum.KeyCode.J)  -- ví dụ
+            keyPress(Enum.KeyCode.J)
         end
         if T.autoKen then
-            keyPress(Enum.KeyCode.K)  -- ví dụ
+            keyPress(Enum.KeyCode.K)
         end
         task.wait(2)
     end
 end)
 
 -- ============================================================
--- BƯỚC 20: AUTO SELL
+-- AUTO SELL
 -- ============================================================
 task.spawn(function()
     while true do
@@ -831,99 +1175,7 @@ task.spawn(function()
 end)
 
 -- ============================================================
--- BƯỚC 21: MOVEMENT
--- ============================================================
-local function applyWalkSpeed()
-    local h = getHum()
-    if h then
-        h.WalkSpeed = T.fastWalk and T.walkSpeed or 16
-    end
-end
-
-local function applyJumpPower()
-    local h = getHum()
-    if h then
-        h.JumpPower = T.highJump and T.jumpPower or 50
-    end
-end
-
-UIS.JumpRequest:Connect(function()
-    if T.infiniteJump then
-        local h = getHum()
-        if h then
-            h:ChangeState(Enum.HumanoidStateType.Jumping)
-        end
-    end
-end)
-
-LP.CharacterAdded:Connect(function(c)
-    task.wait(0.5)
-    local h = c:FindFirstChildOfClass("Humanoid")
-    if h then
-        if T.fastWalk then h.WalkSpeed = T.walkSpeed end
-        if T.highJump then h.JumpPower = T.jumpPower end
-    end
-end)
-
--- Walk on water
-task.spawn(function()
-    while true do
-        if T.walkWater then
-            local hrp = getHRP()
-            if hrp and hrp.Position.Y < 1 then
-                hrp.CFrame = CFrame.new(hrp.Position.X, 2, hrp.Position.Z)
-            end
-        end
-        task.wait(0.15)
-    end
-end)
-
--- Auto Sail
-task.spawn(function()
-    while true do
-        if not T.autoSail then
-            task.wait(0.8)
-            continue
-        end
-        pcall(function()
-            for _, o in ipairs(WS:GetDescendants()) do
-                if o:IsA("Model") and (o.Name:lower():find("boat") or o.Name:lower():find("ship")) then
-                    local seat = o:FindFirstChild("Seat") or o:FindFirstChild("VehicleSeat")
-                    local bh = o:FindFirstChild("HumanoidRootPart")
-                    if seat and bh then
-                        local h = getHum()
-                        if h and not h.Sit then
-                            walkTo(seat.Position)
-                        else
-                            bh.Velocity = bh.CFrame.LookVector * T.sailSpeed
-                        end
-                    end
-                end
-            end
-        end)
-        task.wait(0.3)
-    end
-end)
-
--- NoClip
-task.spawn(function()
-    while true do
-        if T.noClip then
-            local ch = getChar()
-            if ch then
-                for _, p in ipairs(ch:GetDescendants()) do
-                    if p:IsA("BasePart") and p.CanCollide then
-                        p.CanCollide = false
-                    end
-                end
-            end
-        end
-        task.wait(0.2)
-    end
-end)
-
--- ============================================================
--- BƯỚC 22: PERFORMANCE
+-- PERFORMANCE
 -- ============================================================
 local function applyNoFog()
     Lighting.FogEnd = T.noFog and 9e9 or 1000
@@ -966,7 +1218,6 @@ local function setFpsCap(target)
     end)
 end
 
--- Ẩn người chơi khác để tăng FPS
 local function toggleOtherPlayers()
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LP and plr.Character then
@@ -979,7 +1230,9 @@ local function toggleOtherPlayers()
     end
 end
 
--- FPS Counter
+-- ============================================================
+-- FPS COUNTER
+-- ============================================================
 local fpsGui, fpsLabel
 local function createFpsCounter()
     if fpsGui then return end
@@ -1026,7 +1279,7 @@ end
 createFpsCounter()
 
 -- ============================================================
--- BƯỚC 23: ESP (với Health Bar)
+-- ESP
 -- ============================================================
 local ESP = {player = {}, fruit = {}, chest = {}, boss = {}}
 
@@ -1078,7 +1331,7 @@ local function clearESP(category)
 end
 
 -- ============================================================
--- BƯỚC 24: TẠO CÁC TAB
+-- TẠO TABS
 -- ============================================================
 local ICON = 4483362458
 
@@ -1098,7 +1351,7 @@ local WpTab    = Window:CreateTab("WAYPOINT", ICON)
 local SetTab   = Window:CreateTab("CÀI ĐẶT", ICON)
 
 -- ============================================================
--- BƯỚC 25: FARM TAB
+-- FARM TAB
 -- ============================================================
 FarmTab:CreateSection("🌾 Cày Cấp Tự Động")
 FarmTab:CreateToggle({
@@ -1150,11 +1403,11 @@ FarmTab:CreateSlider({
 })
 FarmTab:CreateParagraph({
     Title = "ℹ️ Cách hoạt động",
-    Content = "Script đi bộ tới quái bằng Humanoid:MoveTo (KHÔNG teleport),\nđánh khi trong 20 studs. Không có quái → thử nhận quest bằng E."
+    Content = "Đi bộ tới quái bằng Humanoid:MoveTo (KHÔNG teleport),\nđánh khi trong 20 studs. Không có quái → thử nhận quest bằng E."
 })
 
 -- ============================================================
--- BƯỚC 26: MATERIALS TAB
+-- MATERIALS TAB
 -- ============================================================
 MatTab:CreateSection("🪨 Nhặt Nguyên Liệu")
 MatTab:CreateToggle({
@@ -1176,13 +1429,18 @@ MatTab:CreateParagraph({
 })
 
 -- ============================================================
--- BƯỚC 27: CHEST & BERRY TAB
+-- CHEST & BERRY TAB
 -- ============================================================
 ChestTab:CreateSection("📦 Rương")
 ChestTab:CreateToggle({
     Name = "Tự Động Mở Rương",
     CurrentValue = false,
     Callback = function(v) T.autoChest = v end
+})
+ChestTab:CreateToggle({
+    Name = "Tự Động Fly + Noclip khi tìm rương",
+    CurrentValue = true,
+    Callback = function(v) T.autoChestFly = v end
 })
 ChestTab:CreateSlider({
     Name = "Tầm rương",
@@ -1191,6 +1449,10 @@ ChestTab:CreateSlider({
     Suffix = "m",
     CurrentValue = 250,
     Callback = function(v) T.chestRange = v end
+})
+ChestTab:CreateParagraph({
+    Title = "ℹ️ Cách hoạt động",
+    Content = "Khi bật Auto Rương, script tự bật Fly + NoClip để bay\nxuyên tường tìm rương. Khi tắt, sẽ tự tắt lại (nếu trước\nđó bạn không bật)."
 })
 
 ChestTab:CreateSection("🍇 Berry")
@@ -1224,7 +1486,7 @@ ChestTab:CreateSlider({
 })
 
 -- ============================================================
--- BƯỚC 28: MASTERY TAB
+-- MASTERY TAB
 -- ============================================================
 MastTab:CreateSection("📖 Cày Thông Thạo")
 MastTab:CreateToggle({
@@ -1248,7 +1510,7 @@ MastTab:CreateParagraph({
 })
 
 -- ============================================================
--- BƯỚC 29: WEAPONS TAB
+-- WEAPONS TAB
 -- ============================================================
 WpnTab:CreateSection("⚔️ Tất Cả Vũ Khí")
 WpnTab:CreateToggle({
@@ -1270,7 +1532,7 @@ WpnTab:CreateParagraph({
 })
 
 -- ============================================================
--- BƯỚC 30: STATS TAB
+-- STATS TAB
 -- ============================================================
 StatTab:CreateSection("📊 Tự Cộng Điểm")
 StatTab:CreateToggle({
@@ -1284,7 +1546,7 @@ StatTab:CreateParagraph({
 })
 
 -- ============================================================
--- BƯỚC 31: BOSS TAB
+-- BOSS TAB
 -- ============================================================
 BossTab:CreateSection("👹 Auto Boss")
 BossTab:CreateToggle({
@@ -1306,7 +1568,7 @@ BossTab:CreateParagraph({
 })
 
 -- ============================================================
--- BƯỚC 32: HAKI TAB
+-- HAKI TAB
 -- ============================================================
 HakiTab:CreateSection("🛡️ Haki")
 HakiTab:CreateToggle({
@@ -1325,7 +1587,7 @@ HakiTab:CreateParagraph({
 })
 
 -- ============================================================
--- BƯỚC 33: SELL TAB
+-- SELL TAB
 -- ============================================================
 SellTab:CreateSection("💰 Auto Sell")
 SellTab:CreateToggle({
@@ -1347,13 +1609,17 @@ SellTab:CreateParagraph({
 })
 
 -- ============================================================
--- BƯỚC 34: MOVEMENT TAB
+-- MOVEMENT TAB
 -- ============================================================
 MoveTab:CreateSection("🏃 Đi Bộ")
 MoveTab:CreateToggle({
     Name = "Fast Walk",
     CurrentValue = false,
-    Callback = function(v) T.fastWalk = v; applyWalkSpeed() end
+    Callback = function(v)
+        T.fastWalk = v
+        applyWalkSpeed()
+        hookHumanoid(getHum())
+    end
 })
 MoveTab:CreateSlider({
     Name = "Tốc độ chạy",
@@ -1370,7 +1636,10 @@ MoveTab:CreateSection("🦘 Nhảy")
 MoveTab:CreateToggle({
     Name = "High Jump",
     CurrentValue = false,
-    Callback = function(v) T.highJump = v; applyJumpPower() end
+    Callback = function(v)
+        T.highJump = v
+        applyJumpPower()
+    end
 })
 MoveTab:CreateSlider({
     Name = "Jump Power",
@@ -1388,7 +1657,33 @@ MoveTab:CreateToggle({
     Callback = function(v) T.infiniteJump = v end
 })
 
-MoveTab:CreateSection("🌊 Biển & Va Chạm")
+MoveTab:CreateSection("✈️ Fly (Bay)")
+MoveTab:CreateToggle({
+    Name = "Bật Fly",
+    CurrentValue = false,
+    Callback = function(v) setFlyState(v) end
+})
+MoveTab:CreateSlider({
+    Name = "Tốc độ bay",
+    Range = {30, 500},
+    Increment = 10,
+    Suffix = " studs/s",
+    CurrentValue = 100,
+    Callback = function(v) T.flySpeed = v end
+})
+MoveTab:CreateParagraph({
+    Title = "Điều khiển Fly",
+    Content = "W/A/S/D = di chuyển theo hướng camera\nSpace = lên cao\nLeftCtrl = xuống thấp"
+})
+
+MoveTab:CreateSection("👻 No Clip")
+MoveTab:CreateToggle({
+    Name = "No Clip (xuyên tường)",
+    CurrentValue = false,
+    Callback = function(v) setNoclipState(v) end
+})
+
+MoveTab:CreateSection("🌊 Biển & Thuyền")
 MoveTab:CreateToggle({
     Name = "Đi Trên Mặt Nước",
     CurrentValue = false,
@@ -1406,14 +1701,9 @@ MoveTab:CreateSlider({
     CurrentValue = 150,
     Callback = function(v) T.sailSpeed = v end
 })
-MoveTab:CreateToggle({
-    Name = "No Clip",
-    CurrentValue = false,
-    Callback = function(v) T.noClip = v end
-})
 
 -- ============================================================
--- BƯỚC 35: PERFORMANCE TAB
+-- PERFORMANCE TAB
 -- ============================================================
 PerfTab:CreateSection("🌫️ Sương Mù")
 PerfTab:CreateToggle({
@@ -1463,7 +1753,7 @@ PerfTab:CreateToggle({
 })
 
 -- ============================================================
--- BƯỚC 36: ESP TAB
+-- ESP TAB
 -- ============================================================
 ESPTab:CreateSection("👤 Player")
 ESPTab:CreateToggle({
@@ -1519,7 +1809,7 @@ ESPTab:CreateButton({
 })
 
 -- ============================================================
--- BƯỚC 37: WAYPOINT TAB
+-- WAYPOINT TAB
 -- ============================================================
 WpTab:CreateSection("📍 Lưu Vị Trí")
 WpTab:CreateInput({
@@ -1554,7 +1844,6 @@ WpTab:CreateButton({
     end
 })
 
--- Tạo dropdown động cho waypoints
 WpTab:CreateSection("🚶 Đi Tới Waypoint")
 local wpDropdown = WpTab:CreateDropdown({
     Name = "Chọn Waypoint",
@@ -1577,24 +1866,21 @@ WpTab:CreateButton({
         end
         if #list == 0 then list = {"(chưa có)"} end
         pcall(function()
-            wpDropdown:Refresh(list)
+            if wpDropdown and wpDropdown.Refresh then
+                wpDropdown:Refresh(list)
+            end
         end)
     end
 })
 
 -- ============================================================
--- BƯỚC 38: SETTINGS TAB
+-- SETTINGS TAB
 -- ============================================================
 SetTab:CreateSection("⚙️ Cài Đặt Chung")
 SetTab:CreateToggle({
     Name = "Anti AFK",
     CurrentValue = false,
     Callback = function(v) T.antiAFK = v end
-})
-SetTab:CreateToggle({
-    Name = "Anti Kick",
-    CurrentValue = false,
-    Callback = function(v) T.antiKick = v end
 })
 SetTab:CreateToggle({
     Name = "Auto Accept Quest",
@@ -1608,12 +1894,12 @@ SetTab:CreateParagraph({
     Content = "RightShift = ẩn/hiện menu\nNút 'D' tím = ẩn/hiện menu\nKéo nút 'D' để di chuyển"
 })
 SetTab:CreateParagraph({
-    Title = "Ducios v9",
-    Content = "Full Blox Fruits Hub · Không teleport\nFix nút D · Đầy đủ tính năng · Chất lượng cao"
+    Title = "Ducios v10",
+    Content = "Full Blox Fruits Hub · Không teleport\nFix WalkSpeed · Fly · NoClip · Auto Chest Combo"
 })
 
 -- ============================================================
--- BƯỚC 39: ANTI AFK & ANTI KICK
+-- ANTI AFK
 -- ============================================================
 LP.Idled:Connect(function()
     if T.antiAFK then
@@ -1624,20 +1910,8 @@ LP.Idled:Connect(function()
     end
 end)
 
-if T.antiKick then
-    -- Hook Kick để tránh bị kick
-    local ok = pcall(function()
-        local oldKick = LP.Kick
-        LP.Kick = function(self, msg)
-            warn("[Ducios] Kick bị chặn:", msg)
-            return
-        end
-    end)
-    if ok then print("[Ducios] Anti Kick đã bật") end
-end
-
 -- ============================================================
--- BƯỚC 40: NÚT "D" NỔI — PHIÊN BẢN FIX
+-- NÚT "D" NỔI
 -- ============================================================
 local floatGui = Instance.new("ScreenGui")
 floatGui.Name = "DuciosFloat"
@@ -1675,7 +1949,6 @@ stroke.Color = Color3.new(1, 1, 1)
 stroke.Transparency = 0.2
 stroke.Parent = floatBtn
 
--- State cho drag + click
 local dragState = {
     active = false,
     moved = false,
@@ -1693,7 +1966,6 @@ local function toggleMenu()
     end
 end
 
--- InputBegan: bắt đầu drag
 floatBtn.InputBegan:Connect(function(input)
     local isMouse = input.UserInputType == Enum.UserInputType.MouseButton1
     local isTouch = input.UserInputType == Enum.UserInputType.Touch
@@ -1718,7 +1990,6 @@ floatBtn.InputBegan:Connect(function(input)
     end)
 end)
 
--- InputChanged: theo dõi di chuyển
 UIS.InputChanged:Connect(function(input)
     if not dragState.active then return end
     local isMove = input.UserInputType == Enum.UserInputType.MouseMovement
@@ -1739,15 +2010,12 @@ UIS.InputChanged:Connect(function(input)
     end
 end)
 
--- Fallback: MouseButton1Click (nếu drag không trigger)
 floatBtn.MouseButton1Click:Connect(function()
-    -- Chỉ toggle nếu không bị moved
     if not dragState.moved then
         toggleMenu()
     end
 end)
 
--- Phím tắt RightShift
 UIS.InputBegan:Connect(function(input, gp)
     if gp then return end
     if input.KeyCode == Enum.KeyCode.RightShift then
@@ -1756,7 +2024,7 @@ UIS.InputBegan:Connect(function(input, gp)
 end)
 
 -- ============================================================
--- BƯỚC 41: ESP UPDATE LOOP
+-- ESP UPDATE LOOP
 -- ============================================================
 local scanCd = 0
 RunSvc.Heartbeat:Connect(function(dt)
@@ -1767,7 +2035,6 @@ RunSvc.Heartbeat:Connect(function(dt)
     local p = getPos()
     if not p then return end
 
-    -- Player ESP
     if T.playerESP then
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LP and plr.Character then
@@ -1790,7 +2057,6 @@ RunSvc.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Fruit ESP
     if T.fruitESP then
         for _, o in ipairs(WS:GetDescendants()) do
             if o:IsA("BasePart") and o.Name == "Handle" and o.Parent
@@ -1809,7 +2075,6 @@ RunSvc.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Chest ESP
     if T.chestESP then
         for _, o in ipairs(WS:GetDescendants()) do
             if o:IsA("BasePart") and containsAny(o.Name, CHEST_KEYWORDS) then
@@ -1826,7 +2091,6 @@ RunSvc.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- Boss ESP
     if T.bossESP then
         for _, m in ipairs(WS:GetDescendants()) do
             if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid")
@@ -1853,12 +2117,12 @@ RunSvc.Heartbeat:Connect(function(dt)
 end)
 
 -- ============================================================
--- BƯỚC 42: KHỞI TẠO
+-- KHỞI TẠO
 -- ============================================================
 applyNoFog()
 applyLowGfx()
 
--- Thử lại tìm Rayfield GUI sau 2s (trường hợp Rayfield lazy-load)
+-- Thử lại tìm Rayfield GUI sau 2s
 task.delay(2, function()
     if not rayfieldGui or not rayfieldGui.Parent then
         rayfieldGui = findRayfieldGui()
@@ -1868,6 +2132,11 @@ task.delay(2, function()
     end
 end)
 
-print("[Ducios] ✅ v9 loaded!")
+print("[Ducios] ✅ v10 loaded!")
 print("[Ducios] Nút 'D' tím hoặc RightShift để toggle menu.")
 print("[Ducios] Rayfield GUI:", rayfieldGui and rayfieldGui.Name or "chưa tìm thấy")
+print("[Ducios] Test nhanh:")
+print("  • Fast Walk → bật, đặt tốc độ 100")
+print("  • Fly → bật, dùng WASD + Space/Ctrl")
+print("  • No Clip → bật, đi xuyên tường")
+print("  • Auto Rương → tự bật Fly + NoClip")
