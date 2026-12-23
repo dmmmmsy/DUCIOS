@@ -1,9 +1,10 @@
 --[[
 ============================================================
-  DUCIOS v18 - Futuristic Mechanical HUD
-  • Rayfield UI + Sci-Fi overlay
-  • Fix click bug (screen center, not 0,0)
-  • 3 input fallbacks
+  DUCIOS v19 - iOS Mobile + Dynamic Island
+  • Touchtap input (iOS friendly)
+  • Dynamic Island HUD (top center pill)
+  • Rayfield UI (touch-optimized)
+  • Fallback skills khi tap fail
 ============================================================
 ]]
 
@@ -18,7 +19,7 @@ task.wait(1)
 -- ============ LOAD RAYFIELD ============
 local Rayfield = loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
 if not Rayfield then
-    warn("[Ducios] ❌ Rayfield failed")
+    warn("[Ducios] Rayfield failed")
     return
 end
 
@@ -34,17 +35,16 @@ local LP = Players.LocalPlayer
 local PGui = LP:WaitForChild("PlayerGui")
 
 -- ============ DIAGNOSTIC ============
-print("═══════════════════════════════════════════")
-print("[Ducios v18] DIAGNOSTIC")
-print("───────────────────────────────────────────")
+print("═══════════════════════════════════════")
+print("[Ducios v19] iOS DIAGNOSTIC")
+print("───────────────────────────────────────")
 print("Executor:", identifyexecutor and identifyexecutor() or "unknown")
+print("touchtap:", touchtap ~= nil)
 print("mouse1click:", mouse1click ~= nil)
-print("mouse1press:", mouse1press ~= nil)
 print("keypress:", keypress ~= nil)
 print("keyclick:", keyclick ~= nil)
-print("setfpscap:", setfpscap ~= nil)
 print("Character:", LP.Character and "OK" or "NIL")
-print("═══════════════════════════════════════════")
+print("═══════════════════════════════════════")
 
 -- ============ STATE ============
 local T = {
@@ -72,68 +72,88 @@ local function getHRP() local c = getChar(); return c and c:FindFirstChild("Huma
 local function getHum() local c = getChar(); return c and c:FindFirstChildOfClass("Humanoid") end
 local function getPos() local h = getHRP(); return h and h.Position end
 
--- ============ INPUT — CRITICAL FIX ============
-local inputStatus = {click = "none", key = "none"}
+-- ============ INPUT — iOS OPTIMIZED ============
+local inputMethod = {click = "none", key = "none"}
 
 local function doClick()
-    -- FIX: click SCREEN CENTER, not (0.5, 0.5) pixel
     local cam = WS.CurrentCamera
     if not cam then return end
     local vp = cam.ViewportSize
-    local center = Vector2.new(vp.X / 2, vp.Y / 2)
+    local cx, cy = vp.X / 2, vp.Y / 2
 
-    -- Method 1: executor mouse1click
+    -- Priority 1: touchtap (iOS native)
     local ok1 = pcall(function()
-        if mouse1click then
-            inputStatus.click = "mouse1click"
-            mouse1click()
+        if touchtap then
+            inputMethod.click = "touchtap"
+            touchtap(cx, cy)
+            return true
         end
+        return false
     end)
 
-    -- Method 2: mouse1press/release
-    pcall(function()
-        if mouse1press and mouse1release then
-            inputStatus.click = inputStatus.click == "none" and "mouse1press" or inputStatus.click
-            mouse1press()
-            task.wait(0.03)
-            mouse1release()
-        end
-    end)
+    -- Priority 2: mouse1click
+    if not (ok1 and inputMethod.click == "touchtap") then
+        pcall(function()
+            if mouse1click then
+                inputMethod.click = "mouse1click"
+                mouse1click()
+            end
+        end)
+    end
 
-    -- Method 3: VU at screen center
-    pcall(function()
-        if not ok1 then
-            inputStatus.click = inputStatus.click == "none" and "VU" or inputStatus.click
-        end
-        VU:ClickButton1(center)
-    end)
+    -- Priority 3: mouse1press/release
+    if inputMethod.click == "none" then
+        pcall(function()
+            if mouse1press and mouse1release then
+                inputMethod.click = "mouse1press"
+                mouse1press()
+                task.wait(0.03)
+                mouse1release()
+            end
+        end)
+    end
+
+    -- Fallback: VU
+    if inputMethod.click == "none" then
+        pcall(function()
+            inputMethod.click = "VU"
+            VU:ClickButton1(Vector2.new(cx, cy))
+        end)
+    end
 end
 
 local function doKey(keyCode)
-    -- Method 1: executor keypress/keyrelease
-    pcall(function()
+    -- Priority 1: keypress
+    local ok1 = pcall(function()
         if keypress and keyrelease then
-            inputStatus.key = "keypress"
+            inputMethod.key = "keypress"
             keypress(keyCode.Name)
             task.wait(0.04)
             keyrelease(keyCode.Name)
+            return true
         end
+        return false
     end)
 
-    -- Method 2: keyclick
-    pcall(function()
-        if keyclick then
-            inputStatus.key = inputStatus.key == "none" and "keyclick" or inputStatus.key
-            keyclick(keyCode.Name)
-        end
-    end)
+    -- Priority 2: keyclick
+    if not (ok1 and inputMethod.key == "keypress") then
+        pcall(function()
+            if keyclick then
+                inputMethod.key = "keyclick"
+                keyclick(keyCode.Name)
+            end
+        end)
+    end
 
-    -- Method 3: VU
-    pcall(function()
-        VU:KeyPress(keyCode)
-        task.wait(0.04)
-        VU:KeyRelease(keyCode)
-    end)
+    -- Fallback: VU
+    if inputMethod.key == "none" then
+        pcall(function()
+            inputMethod.key = "VU"
+            VU:KeyPress(keyCode)
+            task.wait(0.04)
+            VU:KeyRelease(keyCode)
+        end)
+    end
 end
 
 local function walkTo(pos)
@@ -157,7 +177,7 @@ local function hasKw(s, kws)
     return false
 end
 
--- ============ CACHE (event-driven) ============
+-- ============ CACHE ============
 local cache = {enemies={}, bosses={}, chests={}, berries={}, fruits={}, boats={}}
 
 local function addToCache(inst)
@@ -198,7 +218,6 @@ end
 WS.DescendantAdded:Connect(addToCache)
 WS.DescendantRemoving:Connect(removeFromCache)
 
--- Initial scan chunked
 task.spawn(function()
     local ok, all = pcall(function() return WS:GetDescendants() end)
     if not ok or not all then return end
@@ -208,8 +227,8 @@ task.spawn(function()
         count = count + 1
         if count % 200 == 0 then task.wait() end
     end
-    local function cnt(set) local n=0; for _ in pairs(set) do n=n+1 end; return n end
-    print(string.format("[Ducios] Cache: %d enemies, %d bosses, %d chests, %d fruits, %d berries, %d boats",
+    local function cnt(s) local n=0; for _ in pairs(s) do n=n+1 end; return n end
+    print(string.format("[Ducios] Cache: %dE %dB %dC %dF %dBe %dBo",
         cnt(cache.enemies), cnt(cache.bosses), cnt(cache.chests),
         cnt(cache.fruits), cnt(cache.berries), cnt(cache.boats)))
 end)
@@ -310,7 +329,6 @@ local function makeFly(root)
     bv.Velocity = Vector3.zero
     bv.Parent = root
     flyState.bv = bv
-
     local bg = Instance.new("BodyGyro")
     bg.MaxTorque = Vector3.new(math.huge, math.huge, math.huge)
     bg.P = 10000; bg.D = 500
@@ -461,6 +479,7 @@ task.spawn(function()
                         walkTo(ehrp.Position)
                         task.wait(0.15)
                     else
+                        -- Attack: skills first (luôn work iOS), rồi tap
                         if T.useSkills then
                             doKey(Enum.KeyCode.Z); task.wait(0.03)
                             doKey(Enum.KeyCode.X); task.wait(0.03)
@@ -801,156 +820,190 @@ RunSvc.Heartbeat:Connect(function(dt)
 end)
 
 -- ============================================================
--- FUTURISTIC HUD OVERLAY (decorative)
+-- DYNAMIC ISLAND HUD (iOS style, top center)
 -- ============================================================
-local sciFiGui = Instance.new("ScreenGui")
-sciFiGui.Name = "DuciosHUD"
-sciFiGui.ResetOnSpawn = false
-sciFiGui.IgnoreGuiInset = true
-sciFiGui.DisplayOrder = 2147483645
-local okSci = pcall(function() sciFiGui.Parent = game:GetService("CoreGui") end)
-if not okSci or not sciFiGui.Parent then sciFiGui.Parent = PGui end
+local islandGui = Instance.new("ScreenGui")
+islandGui.Name = "DuciosIsland"
+islandGui.ResetOnSpawn = false
+islandGui.IgnoreGuiInset = true
+islandGui.DisplayOrder = 2147483645
+local okIsland = pcall(function() islandGui.Parent = game:GetService("CoreGui") end)
+if not okIsland or not islandGui.Parent then islandGui.Parent = PGui end
 
--- Corner brackets — top-left
-local function makeCorner(parent, size, pos, anchor, rot)
-    local f = Instance.new("Frame")
-    f.Size = UDim2.new(0, size, 0, 2)
-    f.Position = pos
-    f.AnchorPoint = anchor
-    f.BackgroundColor3 = Color3.fromRGB(0, 220, 255)
-    f.BorderSizePixel = 0
-    f.Rotation = rot or 0
-    f.Parent = parent
-    return f
-end
+-- Main pill
+local island = Instance.new("Frame")
+island.Name = "Island"
+island.Size = UDim2.new(0, 320, 0, 40)
+island.Position = UDim2.new(0.5, -160, 0, 8)
+island.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+island.BackgroundTransparency = 0.05
+island.BorderSizePixel = 0
+island.Parent = islandGui
+local islandCorner = Instance.new("UICorner")
+islandCorner.CornerRadius = UDim.new(1, 0)
+islandCorner.Parent = island
 
--- HUD Panel top-left
-local hudPanel = Instance.new("Frame")
-hudPanel.Size = UDim2.new(0, 260, 0, 90)
-hudPanel.Position = UDim2.new(0, 14, 0, 14)
-hudPanel.BackgroundColor3 = Color3.fromRGB(8, 14, 20)
-hudPanel.BackgroundTransparency = 0.25
-hudPanel.BorderSizePixel = 0
-hudPanel.Parent = sciFiGui
-local hpc = Instance.new("UICorner"); hpc.CornerRadius = UDim.new(0, 4); hpc.Parent = hudPanel
-local hps = Instance.new("UIStroke"); hps.Thickness = 1.5; hps.Color = Color3.fromRGB(0, 220, 255); hps.Transparency = 0.2; hps.Parent = hudPanel
+-- Glow stroke
+local islandGlow = Instance.new("UIStroke")
+islandGlow.Thickness = 1.5
+islandGlow.Color = Color3.fromRGB(0, 220, 255)
+islandGlow.Transparency = 0.6
+islandGlow.Parent = island
 
--- Corner brackets around HUD
-makeCorner(hudPanel, 16, UDim2.new(0,0,0,0), Vector2.new(0,0), 0)
-makeCorner(hudPanel, 16, UDim2.new(1,0,0,0), Vector2.new(1,0), 0)
-makeCorner(hudPanel, 16, UDim2.new(0,0,1,0), Vector2.new(0,1), 0)
-makeCorner(hudPanel, 16, UDim2.new(1,0,1,0), Vector2.new(1,1), 0)
+-- Inner gradient (subtle)
+local islandGrad = Instance.new("UIGradient")
+islandGrad.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0, Color3.fromRGB(20, 20, 25)),
+    ColorSequenceKeypoint.new(1, Color3.fromRGB(0, 0, 0)),
+})
+islandGrad.Rotation = 90
+islandGrad.Parent = island
 
--- HUD text
-local hudTitle = Instance.new("TextLabel")
-hudTitle.Size = UDim2.new(1, -20, 0, 20)
-hudTitle.Position = UDim2.new(0, 10, 0, 8)
-hudTitle.BackgroundTransparency = 1
-hudTitle.Text = "◆ DUCIOS v18 · SYSTEM ONLINE"
-hudTitle.TextColor3 = Color3.fromRGB(0, 220, 255)
-hudTitle.TextSize = 12
-hudTitle.Font = Enum.Font.GothamBold
-hudTitle.TextXAlignment = Enum.TextXAlignment.Left
-hudTitle.Parent = hudPanel
+-- Status dot
+local dot = Instance.new("Frame")
+dot.Size = UDim2.new(0, 8, 0, 8)
+dot.Position = UDim2.new(0, 16, 0.5, -4)
+dot.BackgroundColor3 = Color3.fromRGB(120, 120, 130)
+dot.BorderSizePixel = 0
+dot.Parent = island
+local dotCorner = Instance.new("UICorner")
+dotCorner.CornerRadius = UDim.new(1, 0)
+dotCorner.Parent = dot
 
-local hudStatus = Instance.new("TextLabel")
-hudStatus.Size = UDim2.new(1, -20, 0, 16)
-hudStatus.Position = UDim2.new(0, 10, 0, 30)
-hudStatus.BackgroundTransparency = 1
-hudStatus.Text = "STATUS: STANDBY"
-hudStatus.TextColor3 = Color3.fromRGB(100, 200, 220)
-hudStatus.TextSize = 11
-hudStatus.Font = Enum.Font.Code
-hudStatus.TextXAlignment = Enum.TextXAlignment.Left
-hudStatus.Parent = hudPanel
+-- Title
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(0, 95, 1, 0)
+titleLbl.Position = UDim2.new(0, 30, 0, 0)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "DUCIOS"
+titleLbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLbl.TextSize = 13
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = island
 
-local hudFps = Instance.new("TextLabel")
-hudFps.Size = UDim2.new(1, -20, 0, 16)
-hudFps.Position = UDim2.new(0, 10, 0, 46)
-hudFps.BackgroundTransparency = 1
-hudFps.Text = "FPS: --"
-hudFps.TextColor3 = Color3.fromRGB(100, 200, 220)
-hudFps.TextSize = 11
-hudFps.Font = Enum.Font.Code
-hudFps.TextXAlignment = Enum.TextXAlignment.Left
-hudFps.Parent = hudPanel
+-- Version
+local verLbl = Instance.new("TextLabel")
+verLbl.Size = UDim2.new(0, 40, 1, 0)
+verLbl.Position = UDim2.new(0, 92, 0, 0)
+verLbl.BackgroundTransparency = 1
+verLbl.Text = "v19"
+verLbl.TextColor3 = Color3.fromRGB(0, 220, 255)
+verLbl.TextSize = 11
+verLbl.Font = Enum.Font.GothamBold
+verLbl.TextXAlignment = Enum.TextXAlignment.Left
+verLbl.Parent = island
 
-local hudCache = Instance.new("TextLabel")
-hudCache.Size = UDim2.new(1, -20, 0, 16)
-hudCache.Position = UDim2.new(0, 10, 0, 62)
-hudCache.BackgroundTransparency = 1
-hudCache.Text = "CACHE: --"
-hudCache.TextColor3 = Color3.fromRGB(100, 200, 220)
-hudCache.TextSize = 11
-hudCache.Font = Enum.Font.Code
-hudCache.TextXAlignment = Enum.TextXAlignment.Left
-hudCache.Parent = hudPanel
+-- FPS
+local fpsLbl = Instance.new("TextLabel")
+fpsLbl.Size = UDim2.new(0, 50, 1, 0)
+fpsLbl.Position = UDim2.new(0, 128, 0, 0)
+fpsLbl.BackgroundTransparency = 1
+fpsLbl.Text = "60 FPS"
+fpsLbl.TextColor3 = Color3.fromRGB(0, 220, 255)
+fpsLbl.TextSize = 11
+fpsLbl.Font = Enum.Font.GothamBold
+fpsLbl.Parent = island
 
--- Update status based on active toggles
-local function updateStatus()
-    local active = {}
-    if T.autoFarm then table.insert(active, "FARM") end
-    if T.autoChest then table.insert(active, "CHEST") end
-    if T.fly then table.insert(active, "FLY") end
-    if T.noClip then table.insert(active, "NOCLIP") end
-    if T.fastWalk then table.insert(active, "SPEED") end
-    if T.autoBoss then table.insert(active, "BOSS") end
-    if #active > 0 then
-        hudStatus.Text = "ACTIVE: " .. table.concat(active, " · ")
-        hudStatus.TextColor3 = Color3.fromRGB(100, 255, 150)
-    else
-        hudStatus.Text = "STATUS: STANDBY"
-        hudStatus.TextColor3 = Color3.fromRGB(100, 200, 220)
-    end
-end
+-- Cache info
+local cacheLbl = Instance.new("TextLabel")
+cacheLbl.Size = UDim2.new(0, 90, 1, 0)
+cacheLbl.Position = UDim2.new(1, -96, 0, 0)
+cacheLbl.BackgroundTransparency = 1
+cacheLbl.Text = "0E 0C 0F"
+cacheLbl.TextColor3 = Color3.fromRGB(150, 255, 200)
+cacheLbl.TextSize = 11
+cacheLbl.Font = Enum.Font.GothamBold
+cacheLbl.TextXAlignment = Enum.TextXAlignment.Right
+cacheLbl.Parent = island
 
--- FPS counter
+-- FPS update loop
 task.spawn(function()
     local frames, last = 0, tick()
     while true do
         frames = frames + 1
         if tick() - last >= 1 then
-            hudFps.Text = string.format("FPS: %d", frames)
+            fpsLbl.Text = string.format("%d FPS", frames)
             frames = 0; last = tick()
         end
         task.wait(1/60)
     end
 end)
 
--- Cache counter
+-- Cache update loop
 task.spawn(function()
     while true do
         local function cnt(s) local n=0; for _ in pairs(s) do n=n+1 end; return n end
-        hudCache.Text = string.format("CACHE: %dE %dC %dF",
+        cacheLbl.Text = string.format("%dE %dC %dF",
             cnt(cache.enemies), cnt(cache.chests), cnt(cache.fruits))
         task.wait(1)
     end
 end)
 
--- Status refresh
+-- Status update loop + pulse
+local activePulse = false
 task.spawn(function()
     while true do
-        updateStatus()
-        task.wait(0.5)
+        local active = 0
+        if T.autoFarm then active = active + 1 end
+        if T.autoChest then active = active + 1 end
+        if T.fly then active = active + 1 end
+        if T.noClip then active = active + 1 end
+        if T.fastWalk then active = active + 1 end
+        if T.autoBoss then active = active + 1 end
+        if T.autoMastery then active = active + 1 end
+        if T.autoBerry then active = active + 1 end
+        if T.autoFruit then active = active + 1 end
+
+        if active > 0 then
+            dot.BackgroundColor3 = Color3.fromRGB(0, 255, 150)
+            islandGlow.Transparency = 0.3
+            islandGlow.Color = Color3.fromRGB(0, 255, 180)
+            activePulse = true
+        else
+            dot.BackgroundColor3 = Color3.fromRGB(120, 120, 130)
+            islandGlow.Transparency = 0.6
+            islandGlow.Color = Color3.fromRGB(0, 220, 255)
+            activePulse = false
+        end
+        task.wait(0.3)
+    end
+end)
+
+-- Pulse animation for dot when active
+task.spawn(function()
+    while true do
+        if activePulse then
+            TweenSvc:Create(dot, TweenInfo.new(0.8, Enum.EasingStyle.Sine), {
+                BackgroundTransparency = 0.4
+            }):Play()
+            task.wait(0.8)
+            TweenSvc:Create(dot, TweenInfo.new(0.8, Enum.EasingStyle.Sine), {
+                BackgroundTransparency = 0
+            }):Play()
+            task.wait(0.8)
+        else
+            task.wait(0.3)
+        end
     end
 end)
 
 -- ============================================================
--- RAYFIELD UI — FUTURISTIC THEME
+-- RAYFIELD UI — iOS optimized
 -- ============================================================
 local Window = Rayfield:CreateWindow({
     Name = "DUCIOS",
-    LoadingTitle = "Ducios v18",
-    LoadingSubtitle = "Futuristic Mechanical HUD",
+    LoadingTitle = "Ducios v19",
+    LoadingSubtitle = "iOS Mobile Edition",
     ConfigurationSaving = {
         Enabled = true,
         FolderName = "Ducios",
-        FileName = "v18"
+        FileName = "v19"
     },
     KeySystem = false
 })
 
--- ============ FARM TAB ============
+-- ============ FARM ============
 local farmTab = Window:CreateTab("FARM", 4483362458)
 farmTab:CreateSection("Auto Farm")
 
@@ -981,7 +1034,7 @@ farmTab:CreateToggle({
     Callback = function(v) T.useQuest = v end
 })
 farmTab:CreateToggle({
-    Name = "Dùng Skill Z/X/C/V",
+    Name = "Dùng Skill Z/X/C/V (khuyến nghị iOS)",
     CurrentValue = true,
     Flag = "useSkills",
     Callback = function(v) T.useSkills = v end
@@ -1004,9 +1057,9 @@ farmTab:CreateToggle({
     Callback = function(v) T.autoMaterials = v end
 })
 
--- ============ CHEST TAB ============
+-- ============ RƯƠNG ============
 local chestTab = Window:CreateTab("RƯƠNG", 4483362458)
-chestTab:CreateSection("Rương (Auto All Maps)")
+chestTab:CreateSection("Rương (All Maps)")
 
 chestTab:CreateToggle({
     Name = "Tự Mở Rương",
@@ -1039,12 +1092,12 @@ chestTab:CreateToggle({
     Callback = function(v) T.autoFruit = v end
 })
 
--- ============ COMBAT TAB ============
+-- ============ ĐÁNH ============
 local combatTab = Window:CreateTab("ĐÁNH", 4483362458)
 combatTab:CreateSection("Mastery & Boss")
 
 combatTab:CreateToggle({
-    Name = "Cày Mastery (đánh quái)",
+    Name = "Cày Mastery",
     CurrentValue = false,
     Flag = "autoMastery",
     Callback = function(v) T.autoMastery = v end
@@ -1084,7 +1137,7 @@ combatTab:CreateToggle({
     Callback = function(v) T.autoSell = v end
 })
 
--- ============ MOVEMENT TAB ============
+-- ============ CHẠY ============
 local moveTab = Window:CreateTab("CHẠY", 4483362458)
 moveTab:CreateSection("Chạy Bộ")
 
@@ -1102,7 +1155,7 @@ moveTab:CreateSlider({
     Name = "Tốc Độ",
     Range = {16, 300},
     Increment = 2,
-    Suffix = " studs/s",
+    Suffix = " ss",
     CurrentValue = 100,
     Flag = "walkSpeed",
     Callback = function(v)
@@ -1168,7 +1221,7 @@ moveTab:CreateSlider({
     Callback = function(v) T.sailSpeed = v end
 })
 
--- ============ FLY TAB ============
+-- ============ FLY ============
 local flyTab = Window:CreateTab("FLY", 4483362458)
 flyTab:CreateSection("Bay")
 
@@ -1182,17 +1235,17 @@ flyTab:CreateSlider({
     Name = "Tốc Độ Bay",
     Range = {30, 500},
     Increment = 10,
-    Suffix = " studs/s",
+    Suffix = " ss",
     CurrentValue = 100,
     Flag = "flySpeed",
     Callback = function(v) T.flySpeed = v end
 })
 flyTab:CreateParagraph({
     Title = "Điều Khiển",
-    Content = "W = bay tới (theo camera)\nS = lùi · A/D = strafe\nSpace = lên · LeftCtrl = xuống\nNhân vật giữ thẳng đứng."
+    Content = "W = bay tới (theo camera)\nS = lùi · A/D = strafe\nSpace = lên · LeftCtrl = xuống"
 })
 
--- ============ NOCLIP TAB ============
+-- ============ XUYÊN ============
 local ncTab = Window:CreateTab("XUYÊN", 4483362458)
 ncTab:CreateSection("Smart Noclip")
 
@@ -1207,7 +1260,7 @@ ncTab:CreateParagraph({
     Content = "Raycast dò sàn → đứng trên bề mặt\nAnti-void → không rơi xuống void\nFly bật → noclip chỉ tắt va chạm"
 })
 
--- ============ ESP TAB ============
+-- ============ ESP ============
 local espTab = Window:CreateTab("ESP", 4483362458)
 espTab:CreateSection("Hiển Thị")
 
@@ -1242,7 +1295,7 @@ espTab:CreateButton({
     end
 })
 
--- ============ PERF TAB ============
+-- ============ PERF ============
 local perfTab = Window:CreateTab("PERF", 4483362458)
 perfTab:CreateSection("Đồ Họa")
 
@@ -1281,37 +1334,37 @@ perfTab:CreateSlider({
     end
 })
 
--- ============ DEBUG TAB ============
+-- ============ DEBUG ============
 local debugTab = Window:CreateTab("DEBUG", 4483362458)
-debugTab:CreateSection("Test Chức Năng")
+debugTab:CreateSection("Test Chức Năng (iOS)")
 
 debugTab:CreateButton({
-    Name = "🖱️ TEST CLICK",
+    Name = "📱 TEST TAP",
     Callback = function()
         doClick()
-        print("[Ducios] Click test →", inputStatus.click)
+        print("[Ducios iOS] Tap →", inputMethod.click)
     end
 })
 debugTab:CreateButton({
     Name = "⌨️ TEST KEY E",
     Callback = function()
         doKey(Enum.KeyCode.E)
-        print("[Ducios] Key test →", inputStatus.key)
+        print("[Ducios iOS] Key →", inputMethod.key)
     end
 })
 debugTab:CreateButton({
     Name = "📊 PRINT STATE",
     Callback = function()
-        print("═══ STATE ═══")
-        print("click method:", inputStatus.click)
-        print("key method:", inputStatus.key)
-        print("WalkSpeed:", getHum() and getHum().WalkSpeed or "N/A")
+        print("═══ iOS STATE ═══")
+        print("tap method:", inputMethod.click)
+        print("key method:", inputMethod.key)
         print("Character:", getChar() and "OK" or "NIL")
         local function cnt(s) local n=0; for _ in pairs(s) do n=n+1 end; return n end
-        print(string.format("Cache: %d enemies, %d bosses, %d chests, %d fruits, %d berries",
+        print(string.format("Cache: %dE %dB %dC %dF %dBe",
             cnt(cache.enemies), cnt(cache.bosses), cnt(cache.chests),
             cnt(cache.fruits), cnt(cache.berries)))
-        print("═══════════")
+        print("WalkSpeed:", getHum() and getHum().WalkSpeed or "N/A")
+        print("══════════════════")
     end
 })
 debugTab:CreateButton({
@@ -1320,7 +1373,7 @@ debugTab:CreateButton({
         T.fastWalk = true
         local h = getHum()
         if h then h.WalkSpeed = 100 end
-        print("[Ducios] WalkSpeed = 100")
+        print("[Ducios iOS] WalkSpeed = 100")
     end
 })
 
@@ -1346,10 +1399,11 @@ end)
 applyFog()
 applyGfx()
 
-print("═══════════════════════════════════════════")
-print("[Ducios v18] ✅ LOADED")
-print("─────────��─────────────────────────────────")
-print("→ Menu: Rayfield (RightShift để mở)")
-print("→ HUD: góc trên-trái (cyan sci-fi)")
-print("→ Tab DEBUG để test chức năng")
-print("═══════════════════════════════════════════")
+print("═══════════════════════════════════════")
+print("[Ducios v19] ✅ iOS LOADED")
+print("───────────────────────────────────────")
+print("→ Dynamic Island: top center")
+print("→ Menu: Rayfield (toggle button mặc định)")
+print("→ iOS priority: touchtap → mouse1click → VU")
+print("→ Skills Z/X/C/V luôn work khi tap fail")
+print("═══════════════════════════════════════")
