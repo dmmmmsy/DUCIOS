@@ -1,24 +1,23 @@
 --[[
 ============================================================
-  DUCIOS v12 - Compact Modern UI + All Working
-  • Menu gọn hơn (440x380)
-  • Tất cả features hiện rõ trong tab
-  • Bo tròn toàn bộ, đẹp hơn
-  • Fly điều hướng chuẩn + Smart Noclip
-  • Nút D nổi → bấm mở/đóng menu
+  DUCIOS v13 - Auto All Maps + Fixed UI
+  • Auto Farm/Chest/Berry/Fruit: quét toàn bộ map + auto-sail
+  • UI không đè: AutomaticSize + padding chuẩn
+  • Toast notification
+  • Fly + Smart Noclip
 ============================================================
 ]]
 
-local Players  = game:GetService("Players")
-local RunSvc   = game:GetService("RunService")
-local UIS      = game:GetService("UserInputService")
-local VU       = game:GetService("VirtualUser")
-local WS       = game:GetService("Workspace")
+local Players = game:GetService("Players")
+local RunSvc = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local VU = game:GetService("VirtualUser")
+local WS = game:GetService("Workspace")
 local Lighting = game:GetService("Lighting")
 local TweenSvc = game:GetService("TweenService")
-local LP       = Players.LocalPlayer
-local PGui     = LP:WaitForChild("PlayerGui")
-local CG       = nil
+local LP = Players.LocalPlayer
+local PGui = LP:WaitForChild("PlayerGui")
+local CG = nil
 pcall(function() CG = game:GetService("CoreGui") end)
 
 if not game:IsLoaded() then pcall(function() game.Loaded:Wait() end) end
@@ -26,8 +25,8 @@ task.wait(0.5)
 
 -- ============ STATE ============
 local T = {
-    autoFarm=false, farmRange=250, farmDelay=0.12,
-    useSkills=true, useQuest=true, selectedMob="Bandit", farmMode="Level",
+    autoFarm=false, farmRange=250, farmDelay=0.12, useSkills=true, useQuest=true,
+    selectedMob="Bandit", farmMode="Level", autoSailFarm=true,
     autoMaterials=false, matRange=100,
     autoChest=false, chestRange=250, autoChestFly=true,
     autoBerry=false, berryRange=150,
@@ -66,6 +65,7 @@ local BOSS_KW={"boss","captain","admiral","king","queen","lord","chief","warden"
 local CHEST_KW={"chest","crate","barrel","box"}
 local MAT_KW={"drop","item","material","log","ore","bone","hide","scale"}
 local BERRY_KW={"berry","bush","fruit"}
+local BOAT_KW={"boat","ship","sail"}
 
 local function hasKw(s,kws)
     local l=s:lower()
@@ -83,36 +83,131 @@ local function isEnemy(m,filter)
     return hasKw(m.Name,ENEMY_KW)
 end
 
-local function findEnemy(filter,maxD)
-    maxD=maxD or T.farmRange
-    local p=getPos(); if not p then return nil,math.huge end
-    local n,nd=nil,maxD
-    for _,m in ipairs(WS:GetDescendants()) do
-        if isEnemy(m,filter) then
-            local hrp=m:FindFirstChild("HumanoidRootPart")
-            if hrp then
-                local d=(p-hrp.Position).Magnitude
-                if d<nd then nd=d; n=m end
+-- ============ GLOBAL CACHE (auto all maps) ============
+local cache = { enemies={}, chests={}, berries={}, fruits={}, bosses={}, lastScan=0 }
+
+local function scanWorkspace()
+    cache.enemies = {}
+    cache.chests = {}
+    cache.berries = {}
+    cache.fruits = {}
+    cache.bosses = {}
+    local char = getChar()
+    for _, o in ipairs(WS:GetDescendants()) do
+        if o:IsA("Model") and o~=char and not Players:GetPlayerFromCharacter(o) then
+            local h = o:FindFirstChildOfClass("Humanoid")
+            if h and h.Health>0 and o:FindFirstChild("HumanoidRootPart") then
+                if hasKw(o.Name, BOSS_KW) then
+                    table.insert(cache.bosses, o)
+                elseif hasKw(o.Name, ENEMY_KW) then
+                    table.insert(cache.enemies, o)
+                end
+            end
+        elseif o:IsA("BasePart") then
+            if hasKw(o.Name, CHEST_KW) then table.insert(cache.chests, o) end
+            if hasKw(o.Name, BERRY_KW) then table.insert(cache.berries, o) end
+            if o.Name=="Handle" and o.Parent and o.Parent:IsA("Tool") 
+               and o.Parent.Name:lower():find("fruit") then
+                table.insert(cache.fruits, o)
             end
         end
     end
-    return n,nd
+    cache.lastScan = tick()
 end
 
-local function findBoss(maxD)
-    maxD=maxD or T.bossRange
-    local p=getPos(); if not p then return nil,math.huge end
-    local n,nd=nil,maxD
-    for _,m in ipairs(WS:GetDescendants()) do
-        if m:IsA("Model") and m~=getChar() and not Players:GetPlayerFromCharacter(m) then
-            local h=m:FindFirstChildOfClass("Humanoid")
-            if h and h.Health>0 and m:FindFirstChild("HumanoidRootPart") and hasKw(m.Name,BOSS_KW) then
-                local d=(p-m.HumanoidRootPart.Position).Magnitude
-                if d<nd then nd=d; n=m end
+task.spawn(function()
+    while true do
+        scanWorkspace()
+        task.wait(2)
+    end
+end)
+
+local function nearestFrom(list, filter)
+    local p = getPos()
+    if not p then return nil, math.huge end
+    local n, nd = nil, math.huge
+    for _, obj in ipairs(list) do
+        if not filter or filter(obj) then
+            local pos
+            if obj:IsA("Model") then
+                local hrp = obj:FindFirstChild("HumanoidRootPart")
+                pos = hrp and hrp.Position
+            else
+                pos = obj.Position
+            end
+            if pos then
+                local d = (p - pos).Magnitude
+                if d < nd then nd = d; n = obj end
             end
         end
     end
-    return n,nd
+    return n, nd
+end
+
+-- ============ AUTO SAIL / TRAVEL ============
+local function isInBoat()
+    local h = getHum()
+    return h and h.Sit and h.SeatPart
+end
+
+local function findNearestBoat()
+    local p = getPos()
+    if not p then return nil, nil end
+    local nb, nd, nseat = nil, math.huge, nil
+    for _, obj in ipairs(WS:GetDescendants()) do
+        if obj:IsA("Model") and hasKw(obj.Name, BOAT_KW) then
+            local seat = obj:FindFirstChildWhichIsA("VehicleSeat")
+                      or obj:FindFirstChildWhichIsA("Seat")
+            local bh = obj:FindFirstChild("HumanoidRootPart") or obj.PrimaryPart
+            if seat and bh then
+                local d = (p - bh.Position).Magnitude
+                if d < nd then nd = d; nb = obj; nseat = seat end
+            end
+        end
+    end
+    return nb, nseat
+end
+
+local function sailToward(targetPos)
+    local h = getHum()
+    if not h or not h.Sit or not h.SeatPart then return false end
+    local boat = h.SeatPart.Parent
+    if not boat then return false end
+    local bh = boat:FindFirstChild("HumanoidRootPart") or boat.PrimaryPart
+    if not bh then return false end
+    local dir = targetPos - bh.Position
+    local horiz = Vector3.new(dir.X, 0, dir.Z)
+    if horiz.Magnitude > 3 then
+        bh.Velocity = horiz.Unit * T.sailSpeed
+        return true
+    end
+    return false
+end
+
+local function travelTo(targetPos)
+    if not targetPos then return end
+    local p = getPos()
+    if not p then return end
+    local dist = (p - targetPos).Magnitude
+    
+    if dist < 30 then return end
+    
+    if dist < 250 then
+        walkTo(targetPos)
+        return
+    end
+    
+    -- Far: use boat
+    if isInBoat() then
+        sailToward(targetPos)
+    else
+        local boat, seat = findNearestBoat()
+        if seat then
+            walkTo(seat.Position)
+        else
+            walkTo(targetPos)
+        end
+    end
 end
 
 -- ============ QUEST ============
@@ -233,7 +328,7 @@ local function enableFly()
             bg.CFrame=CFrame.lookAt(root.Position,root.Position+horiz)
         end
     end)
-    print("[Ducios] ✈️ Fly ON")
+    print("[Ducios] Fly ON")
 end
 
 local function setFly(v)
@@ -302,7 +397,7 @@ local function setNoclip(v)
                 end
             end
         end)
-        print("[Ducios] 👻 Smart Noclip ON")
+        print("[Ducios] Noclip ON")
     else
         if ncState.conn then pcall(function() ncState.conn:Disconnect() end); ncState.conn=nil end
         local c=getChar()
@@ -317,7 +412,7 @@ local function setNoclip(v)
             if head then head.CanCollide=true end
         end
         ncState.lastSafe=nil
-        print("[Ducios] Smart Noclip OFF")
+        print("[Ducios] Noclip OFF")
     end
 end
 
@@ -360,8 +455,8 @@ task.spawn(function()
         if T.autoSail then
             pcall(function()
                 for _,o in ipairs(WS:GetDescendants()) do
-                    if o:IsA("Model") and (o.Name:lower():find("boat") or o.Name:lower():find("ship")) then
-                        local seat=o:FindFirstChild("Seat") or o:FindFirstChild("VehicleSeat")
+                    if o:IsA("Model") and hasKw(o.Name, BOAT_KW) then
+                        local seat=o:FindFirstChildWhichIsA("VehicleSeat") or o:FindFirstChildWhichIsA("Seat")
                         local bh=o:FindFirstChild("HumanoidRootPart")
                         if seat and bh then
                             local h=getHum()
@@ -376,26 +471,37 @@ task.spawn(function()
     end
 end)
 
--- ============ FARM ============
+-- ============ AUTO FARM (ALL MAPS) ============
 task.spawn(function()
     while true do
         if T.autoFarm then
             local filter=T.farmMode=="Level" and questForLevel() or T.selectedMob
-            local e=findEnemy(filter,T.farmRange)
+            local e,dist=nearestFrom(cache.enemies, function(m)
+                return m.Name:lower():find(filter:lower(),1,true)
+            end)
             if e then
-                local ehrp,myHrp=e:FindFirstChild("HumanoidRootPart"),getHRP()
-                if ehrp and myHrp then
-                    local d=(myHrp.Position-ehrp.Position).Magnitude
-                    if d>20 then walkTo(ehrp.Position); task.wait(0.15)
-                    else
-                        if T.useSkills then
-                            keyPress(Enum.KeyCode.Z); task.wait(0.03)
-                            keyPress(Enum.KeyCode.X); task.wait(0.03)
-                            keyPress(Enum.KeyCode.C); task.wait(0.03)
-                            keyPress(Enum.KeyCode.V); task.wait(0.03)
+                local ehrp=e:FindFirstChild("HumanoidRootPart")
+                if ehrp then
+                    local myHrp=getHRP()
+                    if myHrp then
+                        local d=(myHrp.Position-ehrp.Position).Magnitude
+                        if d>20 then
+                            if T.autoSailFarm then
+                                travelTo(ehrp.Position)
+                            else
+                                walkTo(ehrp.Position)
+                            end
+                            task.wait(0.15)
+                        else
+                            if T.useSkills then
+                                keyPress(Enum.KeyCode.Z); task.wait(0.03)
+                                keyPress(Enum.KeyCode.X); task.wait(0.03)
+                                keyPress(Enum.KeyCode.C); task.wait(0.03)
+                                keyPress(Enum.KeyCode.V); task.wait(0.03)
+                            end
+                            clickMouse1(); task.wait(T.farmDelay)
                         end
-                        clickMouse1(); task.wait(T.farmDelay)
-                    end
+                    else task.wait(0.2) end
                 else task.wait(0.2) end
             else
                 if T.useQuest then pcall(tryAcceptQuest) end
@@ -405,7 +511,7 @@ task.spawn(function()
     end
 end)
 
--- ============ MATERIALS ============
+-- ============ AUTO MATERIALS ============
 task.spawn(function()
     while true do
         if T.autoMaterials then
@@ -424,7 +530,7 @@ task.spawn(function()
     end
 end)
 
--- ============ CHEST COMBO ============
+-- ============ AUTO CHEST (ALL MAPS + AUTO SAIL) ============
 local chestCombo={wasOn=false,savedFly=false,savedNc=false}
 
 task.spawn(function()
@@ -435,35 +541,34 @@ task.spawn(function()
                 chestCombo.savedFly=T.fly
                 chestCombo.savedNc=T.noClip
                 if T.autoChestFly then
-                    if not T.fly then setFly(true); print("[Ducios] Auto Chest → Fly ON") end
-                    if not T.noClip then setNoclip(true); print("[Ducios] Auto Chest → Noclip ON") end
+                    if not T.fly then setFly(true); print("[Ducios] Auto Chest -> Fly ON") end
+                    if not T.noClip then setNoclip(true); print("[Ducios] Auto Chest -> Noclip ON") end
                 end
                 task.wait(0.3)
             end
-            local p=getPos()
-            if p then
-                local near,nd=nil,math.huge
-                for _,o in ipairs(WS:GetDescendants()) do
-                    if o:IsA("BasePart") and hasKw(o.Name,CHEST_KW) then
-                        local d=(p-o.Position).Magnitude
-                        if d<T.chestRange and d<nd then nd=d; near=o end
+            local near,nd=nearestFrom(cache.chests)
+            if near then
+                local myHrp=getHRP()
+                if myHrp then
+                    if T.fly and flyState.bv then
+                        local dir=near.Position-myHrp.Position
+                        if dir.Magnitude>5 then
+                            flyState.bv.Velocity=dir.Unit*math.min(T.flySpeed,dir.Magnitude*5)
+                        else
+                            flyState.bv.Velocity=Vector3.zero
+                        end
+                        if nd<8 then keyPress(Enum.KeyCode.E); task.wait(0.25) end
+                    else
+                        if nd<8 then
+                            keyPress(Enum.KeyCode.E); task.wait(0.25)
+                        elseif nd<250 then
+                            walkTo(near.Position)
+                        else
+                            travelTo(near.Position)
+                        end
                     end
                 end
-                if near then
-                    if T.fly and flyState.bv then
-                        local hrp=getHRP()
-                        if hrp then
-                            local dir=near.Position-hrp.Position
-                            if dir.Magnitude>5 then
-                                flyState.bv.Velocity=dir.Unit*math.min(T.flySpeed,dir.Magnitude*5)
-                            else
-                                flyState.bv.Velocity=Vector3.zero
-                            end
-                        end
-                    else walkTo(near.Position) end
-                    task.wait(0.12)
-                    if nd<8 then keyPress(Enum.KeyCode.E); task.wait(0.25) end
-                else task.wait(0.4) end
+                task.wait(0.12)
             else task.wait(0.4) end
         else
             if chestCombo.wasOn then
@@ -478,40 +583,40 @@ task.spawn(function()
     end
 end)
 
--- ============ BERRY / FRUIT ============
+-- ============ AUTO BERRY (ALL MAPS) ============
 task.spawn(function()
     while true do
         if T.autoBerry then
-            local p=getPos()
-            if p then
-                local found=false
-                for _,o in ipairs(WS:GetDescendants()) do
-                    if o:IsA("BasePart") and hasKw(o.Name,BERRY_KW) and (p-o.Position).Magnitude<T.berryRange then
-                        walkTo(o.Position); task.wait(0.12); keyPress(Enum.KeyCode.E); task.wait(0.22)
-                        found=true; break
-                    end
+            local near,nd=nearestFrom(cache.berries)
+            if near then
+                if nd<8 then
+                    keyPress(Enum.KeyCode.E); task.wait(0.25)
+                elseif nd<250 then
+                    walkTo(near.Position)
+                else
+                    travelTo(near.Position)
                 end
-                if not found then task.wait(0.4) end
-            else task.wait(0.4) end
+            end
+            task.wait(0.15)
         else task.wait(0.8) end
     end
 end)
 
+-- ============ AUTO FRUIT (ALL MAPS) ============
 task.spawn(function()
     while true do
         if T.autoFruit then
-            local p=getPos()
-            if p then
-                for _,o in ipairs(WS:GetDescendants()) do
-                    if o:IsA("BasePart") and o.Name=="Handle" and o.Parent and o.Parent:IsA("Tool") then
-                        if o.Parent.Name:lower():find("fruit") and (p-o.Position).Magnitude<T.fruitRange then
-                            walkTo(o.Position); task.wait(0.15); keyPress(Enum.KeyCode.E); task.wait(0.25)
-                            break
-                        end
-                    end
+            local near,nd=nearestFrom(cache.fruits)
+            if near then
+                if nd<8 then
+                    keyPress(Enum.KeyCode.E); task.wait(0.25)
+                elseif nd<250 then
+                    walkTo(near.Position)
+                else
+                    travelTo(near.Position)
                 end
             end
-            task.wait(0.6)
+            task.wait(0.2)
         else task.wait(1) end
     end
 end)
@@ -520,11 +625,12 @@ end)
 task.spawn(function()
     while true do
         if T.autoMasteryFruit or T.autoMasteryGun or T.autoMasterySword then
-            local e=findEnemy("",T.farmRange)
+            local e=nearestFrom(cache.enemies)
             if e then
                 local ehrp,myHrp=e:FindFirstChild("HumanoidRootPart"),getHRP()
                 if ehrp and myHrp then
-                    if (myHrp.Position-ehrp.Position).Magnitude>18 then walkTo(ehrp.Position)
+                    local d=(myHrp.Position-ehrp.Position).Magnitude
+                    if d>18 then travelTo(ehrp.Position)
                     else clickMouse1() end
                 end
             end
@@ -547,11 +653,11 @@ task.spawn(function()
                     end
                 end
             end
-            local e=findEnemy("",T.farmRange)
+            local e=nearestFrom(cache.enemies)
             if e then
                 local ehrp,myHrp=e:FindFirstChild("HumanoidRootPart"),getHRP()
                 if ehrp and myHrp then
-                    if (myHrp.Position-ehrp.Position).Magnitude>18 then walkTo(ehrp.Position)
+                    if (myHrp.Position-ehrp.Position).Magnitude>18 then travelTo(ehrp.Position)
                     else clickMouse1() end
                 end
             end
@@ -563,11 +669,12 @@ end)
 task.spawn(function()
     while true do
         if T.autoBoss then
-            local b=findBoss(T.bossRange)
+            local b=nearestFrom(cache.bosses)
             if b then
                 local bhrp,myHrp=b:FindFirstChild("HumanoidRootPart"),getHRP()
                 if bhrp and myHrp then
-                    if (myHrp.Position-bhrp.Position).Magnitude>25 then walkTo(bhrp.Position)
+                    local d=(myHrp.Position-bhrp.Position).Magnitude
+                    if d>25 then travelTo(bhrp.Position)
                     else
                         keyPress(Enum.KeyCode.Z); task.wait(0.03)
                         keyPress(Enum.KeyCode.X); task.wait(0.03)
@@ -696,7 +803,7 @@ local function makeESP(part,txt,color,cat,hp)
     bb.Name="D_"..cat; bb.Adornee=part
     bb.Size=UDim2.new(0,150,0,36)
     bb.StudsOffset=Vector3.new(0,3,0)
-    bb.AlwaysOnTop=true; bb.MaxDistance=2000
+    bb.AlwaysOnTop=true; bb.MaxDistance=5000
     bb.Parent=part
     local lbl=Instance.new("TextLabel")
     lbl.Size=UDim2.new(1,0,0.6,0)
@@ -736,8 +843,8 @@ RunSvc.Heartbeat:Connect(function(dt)
                 local hum=plr.Character:FindFirstChildOfClass("Humanoid")
                 if hrp and hum then
                     local d=(p-hrp.Position).Magnitude
-                    if d<1000 then
-                        makeESP(hrp,string.format("👤 %s [%dm]",plr.Name,math.floor(d)),
+                    if d<2000 then
+                        makeESP(hrp,string.format("P %s [%dm]",plr.Name,math.floor(d)),
                             Color3.fromRGB(255,120,120),"player",hum.Health/math.max(hum.MaxHealth,1))
                     end
                 end
@@ -745,40 +852,32 @@ RunSvc.Heartbeat:Connect(function(dt)
         end
     end
     if T.fruitESP then
-        for _,o in ipairs(WS:GetDescendants()) do
-            if o:IsA("BasePart") and o.Name=="Handle" and o.Parent
-               and o.Parent:IsA("Tool") and o.Parent.Name:lower():find("fruit") then
-                local d=(p-o.Position).Magnitude
-                if d<500 then
-                    makeESP(o,string.format("🍎 %s [%dm]",o.Parent.Name,math.floor(d)),
-                        Color3.fromRGB(255,200,50),"fruit")
-                end
+        for _,o in ipairs(cache.fruits) do
+            local d=(p-o.Position).Magnitude
+            if d<1000 then
+                makeESP(o,string.format("F %s [%dm]",o.Parent.Name,math.floor(d)),
+                    Color3.fromRGB(255,200,50),"fruit")
             end
         end
     end
     if T.chestESP then
-        for _,o in ipairs(WS:GetDescendants()) do
-            if o:IsA("BasePart") and hasKw(o.Name,CHEST_KW) then
-                local d=(p-o.Position).Magnitude
-                if d<300 then
-                    makeESP(o,string.format("📦 %s [%dm]",o.Name,math.floor(d)),
-                        Color3.fromRGB(100,255,100),"chest")
-                end
+        for _,o in ipairs(cache.chests) do
+            local d=(p-o.Position).Magnitude
+            if d<1000 then
+                makeESP(o,string.format("C %s [%dm]",o.Name,math.floor(d)),
+                    Color3.fromRGB(100,255,100),"chest")
             end
         end
     end
     if T.bossESP then
-        for _,m in ipairs(WS:GetDescendants()) do
-            if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid")
-               and not Players:GetPlayerFromCharacter(m) and hasKw(m.Name,BOSS_KW) then
-                local hrp=m:FindFirstChild("HumanoidRootPart")
-                local hum=m:FindFirstChildOfClass("Humanoid")
-                if hrp and hum then
-                    local d=(p-hrp.Position).Magnitude
-                    if d<1000 then
-                        makeESP(hrp,string.format("👹 %s [%dm]",m.Name,math.floor(d)),
-                            Color3.fromRGB(255,50,50),"boss",hum.Health/math.max(hum.MaxHealth,1))
-                    end
+        for _,m in ipairs(cache.bosses) do
+            local hrp=m:FindFirstChild("HumanoidRootPart")
+            local hum=m:FindFirstChildOfClass("Humanoid")
+            if hrp and hum then
+                local d=(p-hrp.Position).Magnitude
+                if d<2000 then
+                    makeESP(hrp,string.format("B %s [%dm]",m.Name,math.floor(d)),
+                        Color3.fromRGB(255,50,50),"boss",hum.Health/math.max(hum.MaxHealth,1))
                 end
             end
         end
@@ -786,13 +885,13 @@ RunSvc.Heartbeat:Connect(function(dt)
 end)
 
 -- ============================================================
--- MODERN COMPACT UI
+-- UI FRAMEWORK (FIX OVERLAP)
 -- ============================================================
 local C = {
-    bg      = Color3.fromRGB(22, 22, 32),
-    bg2     = Color3.fromRGB(30, 30, 42),
-    bg3     = Color3.fromRGB(40, 40, 55),
-    bg4     = Color3.fromRGB(48, 48, 65),
+    bg      = Color3.fromRGB(20, 20, 30),
+    bg2     = Color3.fromRGB(28, 28, 42),
+    bg3     = Color3.fromRGB(38, 38, 54),
+    bg4     = Color3.fromRGB(48, 48, 68),
     accent  = Color3.fromRGB(138, 80, 255),
     accent2 = Color3.fromRGB(180, 130, 255),
     text    = Color3.fromRGB(240, 240, 250),
@@ -809,7 +908,57 @@ gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
 local ok=pcall(function() gui.Parent=CG end)
 if not ok or not gui.Parent then gui.Parent=PGui end
 
--- ===== Nút D nổi =====
+-- ===== Notifications =====
+local notifyList = {}
+local function notify(text, color)
+    local n = Instance.new("Frame")
+    n.Size = UDim2.new(0, 240, 0, 32)
+    n.Position = UDim2.new(1, -250, 0, 50)
+    n.BackgroundColor3 = color or C.accent
+    n.BorderSizePixel = 0
+    n.ZIndex = 5000
+    n.Parent = gui
+    local nc = Instance.new("UICorner"); nc.CornerRadius = UDim.new(0, 8); nc.Parent = n
+    local nl = Instance.new("TextLabel")
+    nl.Size = UDim2.new(1, -16, 1, 0)
+    nl.Position = UDim2.new(0, 8, 0, 0)
+    nl.BackgroundTransparency = 1
+    nl.Text = text
+    nl.TextColor3 = Color3.new(1, 1, 1)
+    nl.TextSize = 12
+    nl.Font = Enum.Font.GothamBold
+    nl.TextXAlignment = Enum.TextXAlignment.Left
+    nl.Parent = n
+    
+    table.insert(notifyList, n)
+    local idx = #notifyList
+    for i, item in ipairs(notifyList) do
+        TweenSvc:Create(item, TweenInfo.new(0.2), {
+            Position = UDim2.new(1, -250, 0, 50 + (i - 1) * 38)
+        }):Play()
+    end
+    
+    task.delay(2.5, function()
+        TweenSvc:Create(n, TweenInfo.new(0.3), {
+            Position = UDim2.new(1, -250, 0, n.Position.Y.Offset - 40),
+            BackgroundTransparency = 1
+        }):Play()
+        TweenSvc:Create(nl, TweenInfo.new(0.3), {TextTransparency = 1}):Play()
+        task.wait(0.35)
+        for i, item in ipairs(notifyList) do
+            if item == n then table.remove(notifyList, i); break end
+        end
+        n:Destroy()
+        -- Rearrange remaining
+        for i, item in ipairs(notifyList) do
+            TweenSvc:Create(item, TweenInfo.new(0.15), {
+                Position = UDim2.new(1, -250, 0, 50 + (i - 1) * 38)
+            }):Play()
+        end
+    end)
+end
+
+-- ===== Nút D =====
 local floatBtn=Instance.new("TextButton")
 floatBtn.Size=UDim2.new(0,52,0,52)
 floatBtn.Position=UDim2.new(0,20,0.5,-26)
@@ -825,18 +974,12 @@ floatBtn.ZIndex=50
 floatBtn.Parent=gui
 local fbc=Instance.new("UICorner"); fbc.CornerRadius=UDim.new(1,0); fbc.Parent=floatBtn
 local fbs=Instance.new("UIStroke"); fbs.Thickness=2.5; fbs.Color=Color3.new(1,1,1); fbs.Transparency=0.4; fbs.Parent=floatBtn
-local fbshadow=Instance.new("ImageLabel")
-fbshadow.Size=UDim2.new(1,20,1,20); fbshadow.Position=UDim2.new(0,-10,0,-10)
-fbshadow.BackgroundTransparency=1; fbshadow.Image="rbxassetid://5028857084"
-fbshadow.ScaleType=Enum.ScaleType.Slice; fbshadow.SliceCenter=Rect.new(24,24,276,276)
-fbshadow.ImageColor3=Color3.new(0,0,0); fbshadow.ImageTransparency=0.5
-fbshadow.Parent=floatBtn
 
--- ===== Menu Frame =====
+-- ===== Menu =====
 local mainFrame=Instance.new("Frame")
 mainFrame.Name="DuciosMenu"
-mainFrame.Size=UDim2.new(0,440,0,390)
-mainFrame.Position=UDim2.new(0.5,-220,0.5,-195)
+mainFrame.Size=UDim2.new(0,440,0,400)
+mainFrame.Position=UDim2.new(0.5,-220,0.5,-200)
 mainFrame.BackgroundColor3=C.bg
 mainFrame.BorderSizePixel=0
 mainFrame.Visible=false
@@ -846,7 +989,7 @@ mainFrame.Parent=gui
 local mfc=Instance.new("UICorner"); mfc.CornerRadius=UDim.new(0,16); mfc.Parent=mainFrame
 local mfs=Instance.new("UIStroke"); mfs.Thickness=1.5; mfs.Color=C.border; mfs.Transparency=0.3; mfs.Parent=mainFrame
 
--- Title bar
+-- Header
 local titleBar=Instance.new("Frame")
 titleBar.Size=UDim2.new(1,0,0,42)
 titleBar.BackgroundColor3=C.bg2
@@ -859,6 +1002,14 @@ tbfix.Position=UDim2.new(0,0,1,-10)
 tbfix.BackgroundColor3=C.bg2
 tbfix.BorderSizePixel=0
 tbfix.Parent=titleBar
+
+local headerGrad=Instance.new("UIGradient")
+headerGrad.Color=ColorSequence.new({
+    ColorSequenceKeypoint.new(0, C.bg2),
+    ColorSequenceKeypoint.new(1, C.bg3),
+})
+headerGrad.Rotation=45
+headerGrad.Parent=titleBar
 
 local logo=Instance.new("Frame")
 logo.Size=UDim2.new(0,24,0,24)
@@ -887,7 +1038,7 @@ local verLbl=Instance.new("TextLabel")
 verLbl.Size=UDim2.new(0,60,1,0)
 verLbl.Position=UDim2.new(1,-100,0,0)
 verLbl.BackgroundTransparency=1
-verLbl.Text="v12"
+verLbl.Text="v13"
 verLbl.TextColor3=C.textDim
 verLbl.TextSize=11
 verLbl.Font=Enum.Font.Gotham
@@ -899,15 +1050,15 @@ closeBtn.Size=UDim2.new(0,28,0,28)
 closeBtn.Position=UDim2.new(1,-36,0.5,-14)
 closeBtn.BackgroundColor3=C.danger
 closeBtn.BorderSizePixel=0
-closeBtn.Text="×"
+closeBtn.Text="X"
 closeBtn.TextColor3=Color3.new(1,1,1)
-closeBtn.TextSize=18
+closeBtn.TextSize=14
 closeBtn.Font=Enum.Font.GothamBold
 closeBtn.AutoButtonColor=false
 closeBtn.Parent=titleBar
 local cbc=Instance.new("UICorner"); cbc.CornerRadius=UDim.new(1,0); cbc.Parent=closeBtn
 
--- Sidebar (compact)
+-- Sidebar
 local sidebar=Instance.new("Frame")
 sidebar.Size=UDim2.new(0,108,1,-42)
 sidebar.Position=UDim2.new(0,0,0,42)
@@ -917,12 +1068,12 @@ sidebar.Parent=mainFrame
 
 local sbLayout=Instance.new("UIListLayout")
 sbLayout.SortOrder=Enum.SortOrder.LayoutOrder
-sbLayout.Padding=UDim.new(0,3)
+sbLayout.Padding=UDim.new(0,4)
 sbLayout.Parent=sidebar
 
 local sbPad=Instance.new("UIPadding")
-sbPad.PaddingTop=UDim.new(0,6)
-sbPad.PaddingBottom=UDim.new(0,6)
+sbPad.PaddingTop=UDim.new(0,8)
+sbPad.PaddingBottom=UDim.new(0,8)
 sbPad.PaddingLeft=UDim.new(0,6)
 sbPad.PaddingRight=UDim.new(0,6)
 sbPad.Parent=sidebar
@@ -933,6 +1084,7 @@ content.Size=UDim2.new(1,-108,1,-42)
 content.Position=UDim2.new(0,108,0,42)
 content.BackgroundColor3=C.bg
 content.BorderSizePixel=0
+content.ClipsDescendants=true
 content.Parent=mainFrame
 
 local tabPages={}
@@ -953,53 +1105,51 @@ end
 
 local function createTab(name,icon)
     local btn=Instance.new("TextButton")
-    btn.Size=UDim2.new(1,0,0,32)
+    btn.Size=UDim2.new(1,0,0,30)
     btn.BackgroundColor3=C.bg3
     btn.BorderSizePixel=0
     btn.Text=icon.."  "..name
     btn.TextColor3=C.text
-    btn.TextSize=12
+    btn.TextSize=11
     btn.Font=Enum.Font.GothamMedium
     btn.TextXAlignment=Enum.TextXAlignment.Left
     btn.AutoButtonColor=false
     btn.Parent=sidebar
     local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=btn
-    local pad=Instance.new("UIPadding"); pad.PaddingLeft=UDim.new(0,10); pad.Parent=btn
+    local pad=Instance.new("UIPadding"); pad.PaddingLeft=UDim.new(0,8); pad.Parent=btn
 
     local page=Instance.new("ScrollingFrame")
     page.Size=UDim2.new(1,0,1,0)
     page.BackgroundTransparency=1
     page.BorderSizePixel=0
-    page.ScrollBarThickness=3
+    page.ScrollBarThickness=4
     page.ScrollBarImageColor3=C.accent
     page.CanvasSize=UDim2.new(0,0,0,0)
-    page.ScrollBarImageTransparency=0.3
+    page.ScrollBarImageTransparency=0.2
     page.Visible=false
     page.Parent=content
 
     local layout=Instance.new("UIListLayout")
     layout.SortOrder=Enum.SortOrder.LayoutOrder
-    layout.Padding=UDim.new(0,5)
+    layout.Padding=UDim.new(0,8)
     layout.Parent=page
 
     local pad2=Instance.new("UIPadding")
-    pad2.PaddingTop=UDim.new(0,10)
-    pad2.PaddingLeft=UDim.new(0,10)
-    pad2.PaddingRight=UDim.new(0,14)
-    pad2.PaddingBottom=UDim.new(0,10)
+    pad2.PaddingTop=UDim.new(0,12)
+    pad2.PaddingLeft=UDim.new(0,12)
+    pad2.PaddingRight=UDim.new(0,16)
+    pad2.PaddingBottom=UDim.new(0,12)
     pad2.Parent=page
 
-    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
-        page.CanvasSize=UDim2.new(0,0,0,layout.AbsoluteContentSize.Y+20)
-    end)
+    local function updateCanvas()
+        page.CanvasSize=UDim2.new(0,0,0,layout.AbsoluteContentSize.Y+24)
+    end
+    layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(updateCanvas)
+    task.defer(updateCanvas)
 
     tabPages[name]=page
     tabBtns[name]=btn
-
-    btn.MouseButton1Click:Connect(function()
-        switchTab(name)
-    end)
-
+    btn.MouseButton1Click:Connect(function() switchTab(name) end)
     if not activeTab then switchTab(name) end
     return page
 end
@@ -1007,11 +1157,11 @@ end
 -- ===== Widgets =====
 local function createSection(page,text)
     local lbl=Instance.new("TextLabel")
-    lbl.Size=UDim2.new(1,0,0,20)
+    lbl.Size=UDim2.new(1,0,0,18)
     lbl.BackgroundTransparency=1
     lbl.Text=text
     lbl.TextColor3=C.accent2
-    lbl.TextSize=11
+    lbl.TextSize=10
     lbl.Font=Enum.Font.GothamBold
     lbl.TextXAlignment=Enum.TextXAlignment.Left
     lbl.Parent=page
@@ -1020,34 +1170,35 @@ end
 
 local function createToggle(page,name,default,callback)
     local frame=Instance.new("Frame")
-    frame.Size=UDim2.new(1,0,0,30)
+    frame.Size=UDim2.new(1,0,0,34)
     frame.BackgroundColor3=C.bg2
     frame.BorderSizePixel=0
     frame.Parent=page
-    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,7); c.Parent=frame
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=frame
 
     local lbl=Instance.new("TextLabel")
-    lbl.Size=UDim2.new(1,-52,1,0)
-    lbl.Position=UDim2.new(0,10,0,0)
+    lbl.Size=UDim2.new(1,-56,1,0)
+    lbl.Position=UDim2.new(0,12,0,0)
     lbl.BackgroundTransparency=1
     lbl.Text=name
     lbl.TextColor3=C.text
     lbl.TextSize=12
     lbl.Font=Enum.Font.Gotham
     lbl.TextXAlignment=Enum.TextXAlignment.Left
+    lbl.TextTruncate=Enum.TextTruncate.AtEnd
     lbl.Parent=frame
 
     local sw=Instance.new("Frame")
-    sw.Size=UDim2.new(0,36,0,18)
-    sw.Position=UDim2.new(1,-44,0.5,-9)
+    sw.Size=UDim2.new(0,38,0,20)
+    sw.Position=UDim2.new(1,-50,0.5,-10)
     sw.BackgroundColor3=C.bg4
     sw.BorderSizePixel=0
     sw.Parent=frame
     local swc=Instance.new("UICorner"); swc.CornerRadius=UDim.new(1,0); swc.Parent=sw
 
     local handle=Instance.new("Frame")
-    handle.Size=UDim2.new(0,14,0,14)
-    handle.Position=UDim2.new(0,2,0.5,-7)
+    handle.Size=UDim2.new(0,16,0,16)
+    handle.Position=UDim2.new(0,2,0.5,-8)
     handle.BackgroundColor3=C.textDim
     handle.BorderSizePixel=0
     handle.Parent=sw
@@ -1058,13 +1209,13 @@ local function createToggle(page,name,default,callback)
         if state then
             TweenSvc:Create(sw,TweenInfo.new(0.15),{BackgroundColor3=C.accent}):Play()
             TweenSvc:Create(handle,TweenInfo.new(0.15),{
-                Position=UDim2.new(1,-16,0.5,-7),
+                Position=UDim2.new(1,-18,0.5,-8),
                 BackgroundColor3=Color3.new(1,1,1)
             }):Play()
         else
             TweenSvc:Create(sw,TweenInfo.new(0.15),{BackgroundColor3=C.bg4}):Play()
             TweenSvc:Create(handle,TweenInfo.new(0.15),{
-                Position=UDim2.new(0,2,0.5,-7),
+                Position=UDim2.new(0,2,0.5,-8),
                 BackgroundColor3=C.textDim
             }):Play()
         end
@@ -1088,15 +1239,15 @@ end
 local function createSlider(page,name,min,max,default,callback,suffix)
     suffix=suffix or ""
     local frame=Instance.new("Frame")
-    frame.Size=UDim2.new(1,0,0,46)
+    frame.Size=UDim2.new(1,0,0,50)
     frame.BackgroundColor3=C.bg2
     frame.BorderSizePixel=0
     frame.Parent=page
-    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,7); c.Parent=frame
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=frame
 
     local lbl=Instance.new("TextLabel")
-    lbl.Size=UDim2.new(1,-80,0,18)
-    lbl.Position=UDim2.new(0,10,0,4)
+    lbl.Size=UDim2.new(1,-90,0,18)
+    lbl.Position=UDim2.new(0,12,0,6)
     lbl.BackgroundTransparency=1
     lbl.Text=name
     lbl.TextColor3=C.text
@@ -1106,8 +1257,8 @@ local function createSlider(page,name,min,max,default,callback,suffix)
     lbl.Parent=frame
 
     local valLbl=Instance.new("TextLabel")
-    valLbl.Size=UDim2.new(0,70,0,18)
-    valLbl.Position=UDim2.new(1,-80,0,4)
+    valLbl.Size=UDim2.new(0,80,0,18)
+    valLbl.Position=UDim2.new(1,-92,0,6)
     valLbl.BackgroundTransparency=1
     valLbl.Text=tostring(default)..suffix
     valLbl.TextColor3=C.accent2
@@ -1117,8 +1268,8 @@ local function createSlider(page,name,min,max,default,callback,suffix)
     valLbl.Parent=frame
 
     local track=Instance.new("Frame")
-    track.Size=UDim2.new(1,-20,0,6)
-    track.Position=UDim2.new(0,10,0,30)
+    track.Size=UDim2.new(1,-24,0,6)
+    track.Position=UDim2.new(0,12,0,32)
     track.BackgroundColor3=C.bg4
     track.BorderSizePixel=0
     track.Parent=frame
@@ -1179,7 +1330,7 @@ end
 
 local function createButton(page,name,callback,color)
     local btn=Instance.new("TextButton")
-    btn.Size=UDim2.new(1,0,0,30)
+    btn.Size=UDim2.new(1,0,0,32)
     btn.BackgroundColor3=color or C.accent
     btn.BorderSizePixel=0
     btn.Text=name
@@ -1188,7 +1339,15 @@ local function createButton(page,name,callback,color)
     btn.Font=Enum.Font.GothamBold
     btn.AutoButtonColor=false
     btn.Parent=page
-    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,7); c.Parent=btn
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=btn
+    btn.MouseEnter:Connect(function()
+        TweenSvc:Create(btn,TweenInfo.new(0.1),{
+            BackgroundColor3=color and color:Lerp(Color3.new(1,1,1),0.15) or C.accent2
+        }):Play()
+    end)
+    btn.MouseLeave:Connect(function()
+        TweenSvc:Create(btn,TweenInfo.new(0.1),{BackgroundColor3=color or C.accent}):Play()
+    end)
     btn.MouseButton1Click:Connect(function()
         if callback then pcall(callback) end
     end)
@@ -1197,15 +1356,15 @@ end
 
 local function createDropdown(page,name,options,default,callback)
     local frame=Instance.new("Frame")
-    frame.Size=UDim2.new(1,0,0,32)
+    frame.Size=UDim2.new(1,0,0,34)
     frame.BackgroundColor3=C.bg2
     frame.BorderSizePixel=0
     frame.Parent=page
-    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,7); c.Parent=frame
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=frame
 
     local lbl=Instance.new("TextLabel")
     lbl.Size=UDim2.new(0,120,1,0)
-    lbl.Position=UDim2.new(0,10,0,0)
+    lbl.Position=UDim2.new(0,12,0,0)
     lbl.BackgroundTransparency=1
     lbl.Text=name
     lbl.TextColor3=C.text
@@ -1215,29 +1374,34 @@ local function createDropdown(page,name,options,default,callback)
     lbl.Parent=frame
 
     local valBtn=Instance.new("TextButton")
-    valBtn.Size=UDim2.new(0,160,0,22)
-    valBtn.Position=UDim2.new(1,-170,0.5,-11)
+    valBtn.Size=UDim2.new(0,160,0,24)
+    valBtn.Position=UDim2.new(1,-172,0.5,-12)
     valBtn.BackgroundColor3=C.bg4
     valBtn.BorderSizePixel=0
-    valBtn.Text=default or "—"
+    valBtn.Text=default or "-"
     valBtn.TextColor3=C.text
     valBtn.TextSize=11
     valBtn.Font=Enum.Font.Gotham
     valBtn.AutoButtonColor=false
     valBtn.Parent=frame
-    local vc=Instance.new("UICorner"); vc.CornerRadius=UDim.new(0,5); vc.Parent=valBtn
+    local vc=Instance.new("UICorner"); vc.CornerRadius=UDim.new(0,6); vc.Parent=valBtn
 
     local selected=default
     local popup=Instance.new("Frame")
-    popup.Size=UDim2.new(0,160,0,#options*24)
-    popup.Position=UDim2.new(1,-170,0,32)
+    popup.Size=UDim2.new(0,160,0,#options*24+8)
+    popup.Position=UDim2.new(1,-172,0,38)
     popup.BackgroundColor3=C.bg4
     popup.BorderSizePixel=0
     popup.Visible=false
-    popup.ZIndex=30
+    popup.ZIndex=100
     popup.Parent=frame
-    local pc=Instance.new("UICorner"); pc.CornerRadius=UDim.new(0,6); pc.Parent=popup
+    local pc=Instance.new("UICorner"); pc.CornerRadius=UDim.new(0,8); pc.Parent=popup
     local pl=Instance.new("UIListLayout"); pl.Parent=popup
+    pl.Padding=UDim.new(0,2)
+    local pp=Instance.new("UIPadding")
+    pp.PaddingTop=UDim.new(0,4); pp.PaddingBottom=UDim.new(0,4)
+    pp.PaddingLeft=UDim.new(0,4); pp.PaddingRight=UDim.new(0,4)
+    pp.Parent=popup
 
     for _,opt in ipairs(options) do
         local b=Instance.new("TextButton")
@@ -1249,7 +1413,9 @@ local function createDropdown(page,name,options,default,callback)
         b.TextSize=11
         b.Font=Enum.Font.Gotham
         b.AutoButtonColor=false
+        b.ZIndex=101
         b.Parent=popup
+        local bc=Instance.new("UICorner"); bc.CornerRadius=UDim.new(0,4); bc.Parent=b
         b.MouseEnter:Connect(function()
             TweenSvc:Create(b,TweenInfo.new(0.1),{BackgroundColor3=C.accent}):Play()
         end)
@@ -1273,15 +1439,21 @@ end
 
 local function createParagraph(page,title,content)
     local frame=Instance.new("Frame")
-    frame.Size=UDim2.new(1,0,0,50)
+    frame.Size=UDim2.new(1,0,0,0)
+    frame.AutomaticSize=Enum.AutomaticSize.Y
     frame.BackgroundColor3=C.bg2
     frame.BorderSizePixel=0
-    frame.AutomaticSize=Enum.AutomaticSize.Y
     frame.Parent=page
-    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,7); c.Parent=frame
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=frame
+
+    local layout=Instance.new("UIListLayout")
+    layout.SortOrder=Enum.SortOrder.LayoutOrder
+    layout.Padding=UDim.new(0,4)
+    layout.Parent=frame
+
     local pad=Instance.new("UIPadding")
-    pad.PaddingLeft=UDim.new(0,10); pad.PaddingRight=UDim.new(0,10)
-    pad.PaddingTop=UDim.new(0,6); pad.PaddingBottom=UDim.new(0,6)
+    pad.PaddingLeft=UDim.new(0,12); pad.PaddingRight=UDim.new(0,12)
+    pad.PaddingTop=UDim.new(0,8); pad.PaddingBottom=UDim.new(0,8)
     pad.Parent=frame
 
     local t=Instance.new("TextLabel")
@@ -1292,11 +1464,12 @@ local function createParagraph(page,title,content)
     t.TextSize=11
     t.Font=Enum.Font.GothamBold
     t.TextXAlignment=Enum.TextXAlignment.Left
+    t.LayoutOrder=1
     t.Parent=frame
 
     local b=Instance.new("TextLabel")
-    b.Size=UDim2.new(1,0,0,40)
-    b.Position=UDim2.new(0,0,0,18)
+    b.Size=UDim2.new(1,0,0,0)
+    b.AutomaticSize=Enum.AutomaticSize.Y
     b.BackgroundTransparency=1
     b.Text=content
     b.TextColor3=C.textDim
@@ -1305,21 +1478,22 @@ local function createParagraph(page,title,content)
     b.TextWrapped=true
     b.TextXAlignment=Enum.TextXAlignment.Left
     b.TextYAlignment=Enum.TextYAlignment.Top
+    b.LayoutOrder=2
     b.Parent=frame
     return frame
 end
 
 local function createInput(page,name,default,callback)
     local frame=Instance.new("Frame")
-    frame.Size=UDim2.new(1,0,0,32)
+    frame.Size=UDim2.new(1,0,0,34)
     frame.BackgroundColor3=C.bg2
     frame.BorderSizePixel=0
     frame.Parent=page
-    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,7); c.Parent=frame
+    local c=Instance.new("UICorner"); c.CornerRadius=UDim.new(0,8); c.Parent=frame
 
     local lbl=Instance.new("TextLabel")
     lbl.Size=UDim2.new(0,100,1,0)
-    lbl.Position=UDim2.new(0,10,0,0)
+    lbl.Position=UDim2.new(0,12,0,0)
     lbl.BackgroundTransparency=1
     lbl.Text=name
     lbl.TextColor3=C.text
@@ -1329,8 +1503,8 @@ local function createInput(page,name,default,callback)
     lbl.Parent=frame
 
     local box=Instance.new("TextBox")
-    box.Size=UDim2.new(0,180,0,22)
-    box.Position=UDim2.new(1,-190,0.5,-11)
+    box.Size=UDim2.new(0,180,0,24)
+    box.Position=UDim2.new(1,-192,0.5,-12)
     box.BackgroundColor3=C.bg4
     box.BorderSizePixel=0
     box.Text=default or ""
@@ -1341,7 +1515,7 @@ local function createInput(page,name,default,callback)
     box.Font=Enum.Font.Gotham
     box.ClearTextOnFocus=false
     box.Parent=frame
-    local bc=Instance.new("UICorner"); bc.CornerRadius=UDim.new(0,5); bc.Parent=box
+    local bc=Instance.new("UICorner"); bc.CornerRadius=UDim.new(0,6); bc.Parent=box
 
     box.FocusLost:Connect(function()
         if callback then pcall(callback,box.Text) end
@@ -1350,7 +1524,7 @@ local function createInput(page,name,default,callback)
     return {frame=frame, get=function() return box.Text end}
 end
 
--- ============ TOGGLE + DRAG ============
+-- ============ TOGGLE / DRAG ============
 local function toggleMenu()
     mainFrame.Visible=not mainFrame.Visible
 end
@@ -1415,45 +1589,50 @@ UIS.InputBegan:Connect(function(input,gp)
 end)
 
 -- ============ BUILD TABS ============
--- Tab 1: CÀY
-local farmTab=createTab("CÀY","🌾")
+local farmTab=createTab("CÀY","F")
 createSection(farmTab,"FARM")
-createToggle(farmTab,"Tự Động Farm",false,function(v) T.autoFarm=v end)
+createToggle(farmTab,"Tự Động Farm",false,function(v)
+    T.autoFarm=v; notify("Farm "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
+createToggle(farmTab,"Auto Sail Đến Quest Island",true,function(v) T.autoSailFarm=v end)
 createDropdown(farmTab,"Chế Độ",{"Level","Mob Tùy Chỉnh"},"Level",function(o) T.farmMode=o end)
 createDropdown(farmTab,"Chọn Quái",{"Bandit","Blox Pirate","Monkey","Brute","Desert Bandit","Snowman","Marine","Gladiator","Magma Ninja","Lava Pirate","Pirate Captain","Terror Shark","Haunted Captain","Reborn Skeleton"},"Bandit",function(o) T.selectedMob=o end)
 createToggle(farmTab,"Tự Nhận Quest",true,function(v) T.useQuest=v end)
 createToggle(farmTab,"Skill Z/X/C/V",true,function(v) T.useSkills=v end)
-createSlider(farmTab,"Tầm Farm",50,600,250,function(v) T.farmRange=v end,"m")
 createSlider(farmTab,"Delay Đánh",0.05,0.5,0.12,function(v) T.farmDelay=v end,"s")
 createSection(farmTab,"NGUYÊN LIỆU")
-createToggle(farmTab,"Tự Nhặt Nguyên Liệu",false,function(v) T.autoMaterials=v end)
+createToggle(farmTab,"Tự Nhặt Nguyên Liệu",false,function(v)
+    T.autoMaterials=v; notify("Materials "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
 createSlider(farmTab,"Tầm Nhặt",30,500,100,function(v) T.matRange=v end,"m")
 
--- Tab 2: RƯƠNG
-local chestTab=createTab("RƯƠNG","📦")
-createSection(chestTab,"RƯƠNG")
-createToggle(chestTab,"Tự Mở Rương",false,function(v) T.autoChest=v end)
+local chestTab=createTab("RƯƠNG","C")
+createSection(chestTab,"RƯƠNG (AUTO ALL MAPS)")
+createToggle(chestTab,"Tự Mở Rương",false,function(v)
+    T.autoChest=v; notify("Auto Chest "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
 createToggle(chestTab,"Auto Fly + Noclip",true,function(v) T.autoChestFly=v end)
-createSlider(chestTab,"Tầm Rương",50,500,250,function(v) T.chestRange=v end,"m")
-createParagraph(chestTab,"Info","Bật Auto Rương → tự bật Fly + Noclip. Tắt → tự tắt lại.")
+createParagraph(chestTab,"Info","Bật Auto Rương -> tự bật Fly + Noclip + auto sail đến rương xa. Tắt -> tự tắt.")
 createSection(chestTab,"BERRY")
-createToggle(chestTab,"Tự Hái Berry",false,function(v) T.autoBerry=v end)
-createSlider(chestTab,"Tầm Berry",50,400,150,function(v) T.berryRange=v end,"m")
+createToggle(chestTab,"Tự Hái Berry",false,function(v)
+    T.autoBerry=v; notify("Berry "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
 createSection(chestTab,"FRUIT SPAWN")
-createToggle(chestTab,"Tự Nhặt Fruit",false,function(v) T.autoFruit=v end)
-createSlider(chestTab,"Tầm Fruit",50,400,200,function(v) T.fruitRange=v end,"m")
+createToggle(chestTab,"Tự Nhặt Fruit",false,function(v)
+    T.autoFruit=v; notify("Fruit "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
 
--- Tab 3: CHIẾN ĐẤU
-local combatTab=createTab("ĐÁNH","⚔️")
+local combatTab=createTab("ĐÁNH","X")
 createSection(combatTab,"MASTERY")
 createToggle(combatTab,"Mastery Trái",false,function(v) T.autoMasteryFruit=v end)
 createToggle(combatTab,"Mastery Súng",false,function(v) T.autoMasteryGun=v end)
 createToggle(combatTab,"Mastery Kiếm",false,function(v) T.autoMasterySword=v end)
 createToggle(combatTab,"Cày Mọi Vũ Khí",false,function(v) T.autoAllWeapons=v end)
 createSlider(combatTab,"Mastery Mục Tiêu",100,600,500,function(v) T.targetMastery=v end)
-createSection(combatTab,"BOSS")
-createToggle(combatTab,"Auto Boss",false,function(v) T.autoBoss=v end)
-createSlider(combatTab,"Tầm Boss",100,1000,500,function(v) T.bossRange=v end,"m")
+createSection(combatTab,"BOSS (ALL MAPS)")
+createToggle(combatTab,"Auto Boss",false,function(v)
+    T.autoBoss=v; notify("Boss "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
 createSection(combatTab,"STATS & HAKI")
 createToggle(combatTab,"Auto Cộng Điểm",false,function(v) T.autoStats=v end)
 createToggle(combatTab,"Auto Buso (J)",false,function(v) T.autoBuso=v end)
@@ -1462,14 +1641,14 @@ createSection(combatTab,"SELL")
 createToggle(combatTab,"Auto Sell",false,function(v) T.autoSell=v end)
 createSlider(combatTab,"Chu Kỳ Bán",2,30,5,function(v) T.sellInterval=v end,"s")
 
--- Tab 4: DI CHUYỂN
-local moveTab=createTab("CHẠY","🏃")
+local moveTab=createTab("CHẠY","R")
 createSection(moveTab,"CHẠY BỘ")
 createToggle(moveTab,"Fast Walk",false,function(v)
     T.fastWalk=v
     local h=getHum()
     if h then h.WalkSpeed=v and T.walkSpeed or 16 end
     hookHumanoid(h)
+    notify("Fast Walk "..(v and "ON" or "OFF"), v and C.success or C.danger)
 end)
 createSlider(moveTab,"Tốc Độ",16,200,16,function(v)
     T.walkSpeed=v
@@ -1490,33 +1669,34 @@ createToggle(moveTab,"Đi Trên Nước",false,function(v) T.walkWater=v end)
 createToggle(moveTab,"Auto Sail",false,function(v) T.autoSail=v end)
 createSlider(moveTab,"Tốc Thuyền",50,300,150,function(v) T.sailSpeed=v end)
 
--- Tab 5: FLY
-local flyTab=createTab("FLY","✈️")
+local flyTab=createTab("FLY","V")
 createSection(flyTab,"BAY")
-createToggle(flyTab,"Bật Fly",false,function(v) setFly(v) end)
+createToggle(flyTab,"Bật Fly",false,function(v)
+    setFly(v); notify("Fly "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
 createSlider(flyTab,"Tốc Độ Bay",30,500,100,function(v) T.flySpeed=v end," ss")
 createParagraph(flyTab,"Điều Khiển","W = bay tới (theo camera)\nS = lùi · A/D = strafe\nSpace = lên · LeftCtrl = xuống\nNhân vật giữ thẳng đứng.")
 
--- Tab 6: NOCLIP
-local ncTab=createTab("XUYÊN","👻")
+local ncTab=createTab("XUYÊN","N")
 createSection(ncTab,"SMART NOCLIP")
-createToggle(ncTab,"Bật Xuyên Tường",false,function(v) setNoclip(v) end)
-createParagraph(ncTab,"Cách Hoạt Động","Raycast dò sàn → đứng trên bề mặt\nAnti-void → không rơi xuống void\nFly bật → noclip chỉ tắt va chạm")
+createToggle(ncTab,"Bật Xuyên Tường",false,function(v)
+    setNoclip(v); notify("Noclip "..(v and "ON" or "OFF"), v and C.success or C.danger)
+end)
+createParagraph(ncTab,"Cách Hoạt Động","Raycast dò sàn -> đứng trên bề mặt\nAnti-void -> không rơi xuống void\nFly bật -> noclip chỉ tắt va chạm")
 
--- Tab 7: ESP
-local espTab=createTab("ESP","🎯")
+local espTab=createTab("ESP","E")
 createSection(espTab,"HIỂN THỊ")
 createToggle(espTab,"Player ESP",false,function(v) T.playerESP=v; if not v then clearESP("player") end end)
 createToggle(espTab,"Fruit ESP",false,function(v) T.fruitESP=v; if not v then clearESP("fruit") end end)
 createToggle(espTab,"Chest ESP",false,function(v) T.chestESP=v; if not v then clearESP("chest") end end)
 createToggle(espTab,"Boss ESP",false,function(v) T.bossESP=v; if not v then clearESP("boss") end end)
 createToggle(espTab,"Health Bar",true,function(v) T.espHealthBar=v end)
-createButton(espTab,"🧹 Xóa Tất Cả ESP",function()
+createButton(espTab,"Xóa Tất Cả ESP",function()
     for cat in pairs(ESP) do clearESP(cat) end
+    notify("Đã xóa ESP", C.danger)
 end,C.danger)
 
--- Tab 8: HIỆU NĂNG
-local perfTab=createTab("PERF","⚡")
+local perfTab=createTab("PERF","P")
 createSection(perfTab,"ĐỒ HỌA")
 createToggle(perfTab,"Xóa Sương Mù",false,function(v) T.noFog=v; applyFog() end)
 createToggle(perfTab,"Low Graphics",false,function(v) T.lowGfx=v; applyGfx() end)
@@ -1532,36 +1712,33 @@ createToggle(perfTab,"Hiện FPS",true,function(v)
     T.showFPS=v; if fpsLabel then fpsLabel.Visible=v end
 end)
 
--- Tab 9: KHÁC
-local miscTab=createTab("KHÁC","⚙️")
+local miscTab=createTab("KHÁC","...")
 createSection(miscTab,"CÀI ĐẶT")
 createToggle(miscTab,"Anti AFK",false,function(v) T.antiAFK=v end)
 createSection(miscTab,"WAYPOINT")
 local wpInput=createInput(miscTab,"Tên WP","",function(v) T._wpName=v end)
-createButton(miscTab,"💾 Lưu Vị Trí",function()
+createButton(miscTab,"Lưu Vị Trí Hiện Tại",function()
     local p=getPos()
     local n=wpInput.get()
     if p and n and n~="" then
         T.waypoints[n]=p
-        print(string.format("[Ducios] Lưu WP '%s' (%.0f,%.0f,%.0f)",n,p.X,p.Y,p.Z))
-    else warn("[Ducios] Cần tên + vị trí") end
+        notify("Đã lưu WP: "..n, C.success)
+        print(string.format("[Ducios] WP '%s' (%.0f,%.0f,%.0f)",n,p.X,p.Y,p.Z))
+    else
+        notify("Cần tên + vị trí", C.danger)
+    end
 end)
-createButton(miscTab,"📋 Liệt Kê WP",function()
+createButton(miscTab,"Liệt Kê WP",function()
     local c=0
     for name,p in pairs(T.waypoints) do
         c=c+1
         print(string.format("[Ducios] WP '%s' (%.0f,%.0f,%.0f)",name,p.X,p.Y,p.Z))
     end
     if c==0 then print("[Ducios] Chưa có WP") end
-end)
-createDropdown(miscTab,"Đi Tới WP",{"(chưa có)"},"(chưa có)",function(o)
-    if T.waypoints[o] then
-        walkTo(T.waypoints[o])
-        print("[Ducios] Đang đi tới:",o)
-    end
+    notify("Đã in "..c.." WP", C.accent)
 end)
 createSection(miscTab,"THÔNG TIN")
-createParagraph(miscTab,"Ducios v12","Full Blox Fruits Hub · Custom UI\nRightShift hoặc nút D = toggle menu")
+createParagraph(miscTab,"Ducios v13","Full Blox Fruits Hub · Auto All Maps\nRightShift hoặc nút D = toggle menu")
 
 -- ============ ANTI AFK ============
 LP.Idled:Connect(function()
@@ -1574,7 +1751,6 @@ end)
 applyFog()
 applyGfx()
 
-print("[Ducios] ✅ v12 loaded!")
-print("[Ducios] • Nút D → mở menu (kéo để di chuyển)")
-print("[Ducios] • RightShift → toggle menu")
-print("[Ducios] • 9 tab: CÀY / RƯƠNG / ĐÁNH / CHẠY / FLY / XUYÊN / ESP / PERF / KHÁC")
+print("[Ducios] v13 loaded!")
+print("[Ducios] Nut D -> mo menu (keo de di chuyen)")
+print("[Ducios] Auto Farm/Chest/Berry/Fruit: QUET TOAN BO MAP + AUTO SAIL")
