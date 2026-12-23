@@ -1,40 +1,58 @@
 --[[
 ============================================================
-  DUCIOS v4 - Fluent UI
-  - Giao diện hiện đại kiểu hub YouTube
-  - Phím tắt: RightShift để ẩn/hiện menu
-  - Nút tròn "D" nổi, kéo được, click để toggle menu
-  - PvP: Auto Attack, Auto Skill, Anti AFK
+  DUCIOS v5 - Rayfield + Nút nổi bảo vệ
+  - Rayfield (đã xác nhận chạy được trên máy bạn)
+  - Nút "D" đặt trong CoreGui → luôn nổi, kéo được, click toggle menu
+  - PvP: Auto Attack, Auto Skill Z/X/C/V, Anti AFK
   - Auto Farm: Fast Walk, Auto Collect, Auto Respawn
+  - ESP: Fruit, Chest, Player, NPC
 ============================================================
 ]]
 
 if not game:IsLoaded() then pcall(function() game.Loaded:Wait() end) end
 task.wait(1)
 
-local Players     = game:GetService("Players")
-local RunService  = game:GetService("RunService")
-local UIS         = game:GetService("UserInputService")
-local VU          = game:GetService("VirtualUser")
-local Workspace   = game:GetService("Workspace")
-local Lighting    = game:GetService("Lighting")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local VU = game:GetService("VirtualUser")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
 local LocalPlayer = Players.LocalPlayer
-local PlayerGui   = LocalPlayer:WaitForChild("PlayerGui")
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local CoreGui
 pcall(function() CoreGui = game:GetService("CoreGui") end)
 
--- ============ TẢI FLUENT ============
-local Fluent
-local ok, err = pcall(function()
-    Fluent = loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
-end)
-if not ok or not Fluent then
-    warn("[Ducios] Không tải được Fluent: " .. tostring(err))
+-- ============ LOAD RAYFIELD (nhiều URL dự phòng) ============
+local Rayfield
+local urls = {
+    "https://sirius.menu/rayfield",
+    "https://raw.githubusercontent.com/shlexware/Rayfield/main/source",
+    "https://raw.githubusercontent.com/shlexware/Rayfield/refs/heads/main/source"
+}
+for _, url in ipairs(urls) do
+    local ok, result = pcall(function()
+        local src = game:HttpGet(url, true)
+        if not src then return nil end
+        local fn = loadstring(src)
+        if not fn then return nil end
+        return fn()
+    end)
+    if ok and result and type(result) == "table" and result.CreateWindow then
+        Rayfield = result
+        print("[Ducios] Rayfield loaded from: " .. url)
+        break
+    else
+        warn("[Ducios] Rayfield fail: " .. url .. " - " .. tostring(result))
+    end
+end
+if not Rayfield then
+    warn("[Ducios] Không tải được Rayfield, dừng.")
     return
 end
 
--- Ghi nhớ ScreenGui hiện có (để nhận diện GUI của Fluent sau)
+-- ============ GHI NHỚ GUI HIỆN CÓ ============
 local existing = {}
 for _, g in ipairs(PlayerGui:GetChildren()) do
     if g:IsA("ScreenGui") then existing[g] = true end
@@ -47,27 +65,63 @@ if CoreGui then
     end)
 end
 
--- ============ TẠO CỬA SỔ ============
-local Window = Fluent:CreateWindow({
-    Title       = "Ducios",
-    SubTitle    = "v4 · Blox Fruits Utility",
-    TabWidth    = 160,
-    Size        = UDim2.fromOffset(580, 460),
-    Acrylic     = true,
-    Theme       = "Dark",
-    MinimizeKey = Enum.KeyCode.RightShift
-})
+-- ============ TẠO WINDOW ============
+local Window
+local wOk, wErr = pcall(function()
+    Window = Rayfield:CreateWindow({
+        Name = "Ducios",
+        LoadingTitle = "Ducios đang tải...",
+        LoadingSubtitle = "v5 · Blox Fruits",
+        ConfigurationSaving = {
+            Enabled = true,
+            FolderName = "Ducios",
+            FileName = "DuciosV5"
+        },
+        KeySystem = false
+    })
+end)
+if not wOk or not Window then
+    warn("[Ducios] Không tạo được Window: " .. tostring(wErr))
+    return
+end
+print("[Ducios] Window đã tạo")
 
--- ============ TABS ============
-local Tabs = {
-    Track  = Window:AddTab({ Title = "Theo Dõi",  Icon = "eye"      }),
-    PvP    = Window:AddTab({ Title = "PvP",       Icon = "zap"      }),
-    Farm   = Window:AddTab({ Title = "Auto Farm", Icon = "leaf"     }),
-    Visual = Window:AddTab({ Title = "Hiển Thị",  Icon = "sun"      }),
-    Info   = Window:AddTab({ Title = "Thông Tin", Icon = "info"     }),
-    Set    = Window:AddTab({ Title = "Cài Đặt",   Icon = "settings" })
-}
-Fluent:SelectTab(Tabs.Track)
+-- ============ TÌM GUI RAYFIELD (chạy nền) ============
+local rayfieldGui
+local function findRayfieldGui()
+    if rayfieldGui and rayfieldGui.Parent then return rayfieldGui end
+    -- PlayerGui
+    for _, g in ipairs(PlayerGui:GetChildren()) do
+        if g:IsA("ScreenGui") and not existing[g] then
+            rayfieldGui = g
+            return g
+        end
+    end
+    -- CoreGui
+    if CoreGui then
+        local ok, kids = pcall(function() return CoreGui:GetChildren() end)
+        if ok and kids then
+            for _, g in ipairs(kids) do
+                if g:IsA("ScreenGui") and not existing[g] then
+                    rayfieldGui = g
+                    return g
+                end
+            end
+        end
+    end
+    return nil
+end
+task.spawn(function()
+    for i = 1, 50 do
+        task.wait(0.15)
+        if findRayfieldGui() then
+            print("[Ducios] Tìm thấy GUI Rayfield: " .. rayfieldGui.Name ..
+                  " parent=" .. (rayfieldGui.Parent and rayfieldGui.Parent.Name or "?"))
+            return
+        end
+    end
+    warn("[Ducios] KHÔNG tìm thấy GUI Rayfield sau 7.5s!")
+end)
 
 -- ============ STATE ============
 local T = {
@@ -80,139 +134,139 @@ local T = {
     fastWalk=false, walkSpeed=16,
     autoCollect=false, collectRange=150,
     autoRespawn=false,
-    fullBright=false,
     autoRefresh=true
 }
 
--- ============ ESP CORE ============
+-- ============ ESP ============
 local ESP = { fruit={}, chest={}, player={}, npc={} }
-
 local function makeESP(inst, txt, color, cat)
     if not inst or not inst:IsA("BasePart") then return end
     if ESP[cat][inst] then return end
     local g = Instance.new("BillboardGui")
-    g.Name = "Ducios_"..cat
-    g.Adornee = inst
+    g.Name = "Ducios_"..cat; g.Adornee = inst
     g.Size = UDim2.new(0, 170, 0, 30)
     g.StudsOffset = Vector3.new(0, 3, 0)
-    g.AlwaysOnTop = true
-    g.MaxDistance = 2000
+    g.AlwaysOnTop = true; g.MaxDistance = 2000
     g.Parent = inst
     local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, 0, 1, 0)
-    l.BackgroundTransparency = 1
-    l.Text = txt
-    l.TextColor3 = color
-    l.TextStrokeTransparency = 0
-    l.TextScaled = true
-    l.Font = Enum.Font.GothamBold
-    l.Parent = g
+    l.Size = UDim2.new(1, 0, 1, 0); l.BackgroundTransparency = 1
+    l.Text = txt; l.TextColor3 = color
+    l.TextStrokeTransparency = 0; l.TextScaled = true
+    l.Font = Enum.Font.GothamBold; l.Parent = g
     ESP[cat][inst] = g
 end
-
 local function clearESP(cat)
     for i, g in pairs(ESP[cat]) do if g then g:Destroy() end end
     table.clear(ESP[cat])
 end
-
 local function clearAllESP()
     for c in pairs(ESP) do clearESP(c) end
 end
-
 local function getLocalPos()
     local c = LocalPlayer.Character
     return c and c:FindFirstChild("HumanoidRootPart") and c.HumanoidRootPart.Position or nil
 end
 
+-- ============ TABS ============
+local TrackTab = Window:CreateTab("Theo Dõi", 4483362458)
+local PvPTab   = Window:CreateTab("PvP",      4483362458)
+local FarmTab  = Window:CreateTab("Auto Farm",4483362458)
+local VisTab   = Window:CreateTab("Hiển Thị", 4483362458)
+local InfoTab  = Window:CreateTab("Thông Tin",4483362458)
+local SetTab   = Window:CreateTab("Cài Đặt",  4483362458)
+print("[Ducios] Tabs đã tạo")
+
 -- ============ TAB THEO DÕI ============
-Tabs.Track:AddSection("🍎 Trái Cây")
-Tabs.Track:AddToggle("FruitESP", {
-    Title = "Fruit ESP", Default = false,
+TrackTab:CreateSection("🍎 Trái Cây")
+TrackTab:CreateToggle({
+    Name = "Fruit ESP", CurrentValue = false, Flag = "FruitESP",
     Callback = function(v) T.fruitESP = v; if not v then clearESP("fruit") end end
 })
-Tabs.Track:AddSlider("FruitDist", {
-    Title = "Tầm Fruit", Default = 500, Min = 100, Max = 2000, Rounding = 0,
+TrackTab:CreateSlider({
+    Name = "Tầm Fruit", Range = {100, 2000}, Increment = 50,
+    Suffix = "m", CurrentValue = 500, Flag = "FruitDist",
     Callback = function(v) T.fruitDist = v end
 })
 
-Tabs.Track:AddSection("📦 Rương")
-Tabs.Track:AddToggle("ChestESP", {
-    Title = "Chest ESP", Default = false,
+TrackTab:CreateSection("📦 Rương")
+TrackTab:CreateToggle({
+    Name = "Chest ESP", CurrentValue = false, Flag = "ChestESP",
     Callback = function(v) T.chestESP = v; if not v then clearESP("chest") end end
 })
-Tabs.Track:AddSlider("ChestDist", {
-    Title = "Tầm Chest", Default = 500, Min = 100, Max = 2000, Rounding = 0,
+TrackTab:CreateSlider({
+    Name = "Tầm Chest", Range = {100, 2000}, Increment = 50,
+    Suffix = "m", CurrentValue = 500, Flag = "ChestDist",
     Callback = function(v) T.chestDist = v end
 })
 
-Tabs.Track:AddSection("👤 Người Chơi")
-Tabs.Track:AddToggle("PlayerESP", {
-    Title = "Player ESP", Default = false,
+TrackTab:CreateSection("👤 Người Chơi")
+TrackTab:CreateToggle({
+    Name = "Player ESP", CurrentValue = false, Flag = "PlayerESP",
     Callback = function(v) T.playerESP = v; if not v then clearESP("player") end end
 })
-Tabs.Track:AddSlider("PlayerDist", {
-    Title = "Tầm Player", Default = 1000, Min = 100, Max = 3000, Rounding = 0,
+TrackTab:CreateSlider({
+    Name = "Tầm Player", Range = {100, 3000}, Increment = 100,
+    Suffix = "m", CurrentValue = 1000, Flag = "PlayerDist",
     Callback = function(v) T.playerDist = v end
 })
-Tabs.Track:AddToggle("ShowHP", {
-    Title = "Hiện HP", Default = true,
+TrackTab:CreateToggle({
+    Name = "Hiện HP", CurrentValue = true, Flag = "ShowHP",
     Callback = function(v) T.showHealth = v end
 })
 
-Tabs.Track:AddSection("🤖 NPC")
-Tabs.Track:AddToggle("NpcESP", {
-    Title = "NPC ESP", Default = false,
+TrackTab:CreateSection("🤖 NPC")
+TrackTab:CreateToggle({
+    Name = "NPC ESP", CurrentValue = false, Flag = "NpcESP",
     Callback = function(v) T.npcESP = v; if not v then clearESP("npc") end end
 })
-Tabs.Track:AddSlider("NpcDist", {
-    Title = "Tầm NPC", Default = 500, Min = 100, Max = 2000, Rounding = 0,
+TrackTab:CreateSlider({
+    Name = "Tầm NPC", Range = {100, 2000}, Increment = 50,
+    Suffix = "m", CurrentValue = 500, Flag = "NpcDist",
     Callback = function(v) T.npcDist = v end
 })
-
-Tabs.Track:AddButton({
-    Title = "🧹 Xóa Tất Cả ESP",
+TrackTab:CreateButton({
+    Name = "🧹 Xóa Tất Cả ESP",
     Callback = clearAllESP
 })
 
 -- ============ TAB PVP ============
-Tabs.PvP:AddSection("⚔️ Tấn Công")
-Tabs.PvP:AddToggle("AutoAttack", {
-    Title = "Auto Attack (click liên tục)", Default = false,
+PvPTab:CreateSection("⚔️ Tấn Công")
+PvPTab:CreateToggle({
+    Name = "Auto Attack (click liên tục)", CurrentValue = false, Flag = "AutoAttack",
     Callback = function(v) T.autoAttack = v end
 })
-Tabs.PvP:AddSlider("AutoAttackRate", {
-    Title = "Tốc độ click",
-    Description = "Số lần click mỗi giây",
-    Default = 10, Min = 1, Max = 20, Rounding = 0,
+PvPTab:CreateSlider({
+    Name = "Tốc độ click", Range = {1, 20}, Increment = 1,
+    Suffix = "/s", CurrentValue = 10, Flag = "AutoAttackRate",
     Callback = function(v) T.autoAttackRate = v end
 })
 
-Tabs.PvP:AddSection("🔥 Auto Skill")
-Tabs.PvP:AddToggle("SkillZ", { Title = "Auto Z", Default = false, Callback = function(v) T.skillZ = v end })
-Tabs.PvP:AddToggle("SkillX", { Title = "Auto X", Default = false, Callback = function(v) T.skillX = v end })
-Tabs.PvP:AddToggle("SkillC", { Title = "Auto C", Default = false, Callback = function(v) T.skillC = v end })
-Tabs.PvP:AddToggle("SkillV", { Title = "Auto V", Default = false, Callback = function(v) T.skillV = v end })
+PvPTab:CreateSection("🔥 Auto Skill")
+PvPTab:CreateToggle({ Name = "Auto Z", CurrentValue = false, Flag = "SkillZ", Callback = function(v) T.skillZ = v end })
+PvPTab:CreateToggle({ Name = "Auto X", CurrentValue = false, Flag = "SkillX", Callback = function(v) T.skillX = v end })
+PvPTab:CreateToggle({ Name = "Auto C", CurrentValue = false, Flag = "SkillC", Callback = function(v) T.skillC = v end })
+PvPTab:CreateToggle({ Name = "Auto V", CurrentValue = false, Flag = "SkillV", Callback = function(v) T.skillV = v end })
 
-Tabs.PvP:AddSection("🛡️ Khác")
-Tabs.PvP:AddToggle("AntiAFK", {
-    Title = "Anti AFK", Default = false,
+PvPTab:CreateSection("🛡️ Khác")
+PvPTab:CreateToggle({
+    Name = "Anti AFK", CurrentValue = false, Flag = "AntiAFK",
     Callback = function(v) T.antiAFK = v end
 })
 
 -- ============ TAB AUTO FARM ============
-Tabs.Farm:AddSection("🌾 Farm")
-Tabs.Farm:AddToggle("FarmAttack", {
-    Title = "Auto Attack", Default = false,
+FarmTab:CreateSection("🌾 Farm")
+FarmTab:CreateToggle({
+    Name = "Auto Attack", CurrentValue = false, Flag = "FarmAttack",
     Callback = function(v) T.autoAttack = v end
 })
-Tabs.Farm:AddToggle("AutoRespawn", {
-    Title = "Auto Respawn", Default = false,
+FarmTab:CreateToggle({
+    Name = "Auto Respawn", CurrentValue = false, Flag = "AutoRespawn",
     Callback = function(v) T.autoRespawn = v end
 })
 
-Tabs.Farm:AddSection("🏃 Di Chuyển")
-Tabs.Farm:AddToggle("FastWalk", {
-    Title = "Fast Walk", Default = false,
+FarmTab:CreateSection("🏃 Di Chuyển")
+FarmTab:CreateToggle({
+    Name = "Fast Walk", CurrentValue = false, Flag = "FastWalk",
     Callback = function(v)
         T.fastWalk = v
         local c = LocalPlayer.Character
@@ -222,8 +276,9 @@ Tabs.Farm:AddToggle("FastWalk", {
         end
     end
 })
-Tabs.Farm:AddSlider("WalkSpeed", {
-    Title = "Tốc độ chạy", Default = 16, Min = 16, Max = 200, Rounding = 0,
+FarmTab:CreateSlider({
+    Name = "Tốc độ chạy", Range = {16, 200}, Increment = 2,
+    Suffix = "", CurrentValue = 16, Flag = "WalkSpeed",
     Callback = function(v)
         T.walkSpeed = v
         if T.fastWalk then
@@ -236,53 +291,45 @@ Tabs.Farm:AddSlider("WalkSpeed", {
     end
 })
 
-Tabs.Farm:AddSection("🍏 Thu Thập")
-Tabs.Farm:AddToggle("AutoCollect", {
-    Title = "Auto Collect Fruit",
-    Description = "Teleport tới fruit gần nhất",
-    Default = false,
+FarmTab:CreateSection("🍏 Thu Thập")
+FarmTab:CreateToggle({
+    Name = "Auto Collect Fruit", CurrentValue = false, Flag = "AutoCollect",
     Callback = function(v) T.autoCollect = v end
 })
-Tabs.Farm:AddSlider("CollectRange", {
-    Title = "Tầm thu thập", Default = 150, Min = 50, Max = 1000, Rounding = 0,
+FarmTab:CreateSlider({
+    Name = "Tầm thu thập", Range = {50, 1000}, Increment = 10,
+    Suffix = "m", CurrentValue = 150, Flag = "CollectRange",
     Callback = function(v) T.collectRange = v end
 })
 
 -- ============ TAB HIỂN THỊ ============
-Tabs.Visual:AddSection("☀️ Ánh Sáng")
-Tabs.Visual:AddToggle("FullBright", {
-    Title = "Full Bright", Default = false,
-    Callback = function(v)
-        T.fullBright = v
-        if v then
-            Lighting.Brightness = 5
-            Lighting.Ambient = Color3.fromRGB(255,255,255)
-            Lighting.OutdoorAmbient = Color3.fromRGB(255,255,255)
-        else
-            Lighting.Brightness = 1
-            Lighting.Ambient = Color3.fromRGB(70,70,70)
-            Lighting.OutdoorAmbient = Color3.fromRGB(128,128,128)
-        end
-    end
-})
-Tabs.Visual:AddButton({
-    Title = "🌙 Đêm",
+VisTab:CreateSection("☀️ Ánh Sáng")
+VisTab:CreateButton({
+    Name = "🌙 Đêm",
     Callback = function()
         Lighting.ClockTime = 0
-        Lighting.Ambient = Color3.fromRGB(30,30,30)
+        Lighting.Ambient = Color3.fromRGB(30, 30, 30)
     end
 })
-Tabs.Visual:AddButton({
-    Title = "☀️ Ngày",
+VisTab:CreateButton({
+    Name = "☀️ Ngày",
     Callback = function()
         Lighting.ClockTime = 12
-        Lighting.Ambient = Color3.fromRGB(140,140,140)
+        Lighting.Ambient = Color3.fromRGB(140, 140, 140)
+    end
+})
+VisTab:CreateButton({
+    Name = "🔆 Full Bright",
+    Callback = function()
+        Lighting.Brightness = 5
+        Lighting.Ambient = Color3.fromRGB(255, 255, 255)
+        Lighting.OutdoorAmbient = Color3.fromRGB(255, 255, 255)
     end
 })
 
-Tabs.Visual:AddSection("🌫️ Sương Mù")
-Tabs.Visual:AddToggle("NoFog", {
-    Title = "Xóa Sương Mù", Default = false,
+VisTab:CreateSection("🌫️ Sương Mù")
+VisTab:CreateToggle({
+    Name = "Xóa Sương Mù", CurrentValue = false, Flag = "NoFog",
     Callback = function(v)
         if v then
             Lighting.FogStart = 100000; Lighting.FogEnd = 100000
@@ -293,31 +340,33 @@ Tabs.Visual:AddToggle("NoFog", {
 })
 
 -- ============ TAB THÔNG TIN ============
-local infoP  = Tabs.Info:AddParagraph({ Title = "Server",  Content = "Đang tải..." })
-local meP    = Tabs.Info:AddParagraph({ Title = "Bạn",     Content = "Đang tải..." })
-local fruitP = Tabs.Info:AddParagraph({ Title = "Fruit",   Content = "Đang quét..." })
+local infoP  = InfoTab:CreateParagraph({ Title = "Server", Content = "Đang tải..." })
+local meP    = InfoTab:CreateParagraph({ Title = "Bạn", Content = "Đang tải..." })
+local fruitP = InfoTab:CreateParagraph({ Title = "Fruit", Content = "Đang quét..." })
 
 local function updateInfo()
     local cnt = #Players:GetPlayers()
     local pos = getLocalPos()
     local posStr = pos and string.format("%.0f,%.0f,%.0f", pos.X, pos.Y, pos.Z) or "N/A"
-    infoP:SetTitle("Server")
-    infoP:SetDesc(string.format("👥 %d người\n🆔 %s\n📍 %s",
-        cnt, game.JobId ~= "" and game.JobId or "N/A", posStr))
-
+    infoP:Set({
+        Title = "Server",
+        Content = string.format("👥 %d người\n🆔 %s\n📍 %s",
+            cnt, game.JobId ~= "" and game.JobId or "N/A", posStr)
+    })
     local lvl, beli = "?", "?"
     pcall(function()
         local ls = LocalPlayer:FindFirstChild("leaderstats")
         if ls then
-            if ls:FindFirstChild("Level") then lvl  = ls.Level.Value end
-            if ls:FindFirstChild("Beli")  then beli = ls.Beli.Value  end
+            if ls:FindFirstChild("Level") then lvl = ls.Level.Value end
+            if ls:FindFirstChild("Beli") then beli = ls.Beli.Value end
             if ls:FindFirstChild("Money") then beli = ls.Money.Value end
         end
     end)
-    meP:SetTitle("Bạn")
-    meP:SetDesc(string.format("📛 %s\n⭐ Lv %s\n💰 %s",
-        LocalPlayer.Name, tostring(lvl), tostring(beli)))
-
+    meP:Set({
+        Title = "Bạn",
+        Content = string.format("📛 %s\n⭐ Lv %s\n💰 %s",
+            LocalPlayer.Name, tostring(lvl), tostring(beli))
+    })
     local fruits = {}
     for _, o in ipairs(Workspace:GetDescendants()) do
         if o:IsA("BasePart") and o.Name == "Handle" and o.Parent
@@ -325,48 +374,61 @@ local function updateInfo()
             table.insert(fruits, o.Parent.Name)
         end
     end
-    fruitP:SetTitle("Fruit ("..#fruits..")")
-    fruitP:SetDesc(#fruits > 0 and table.concat(fruits, "\n") or "Không có")
+    fruitP:Set({
+        Title = "Fruit ("..#fruits..")",
+        Content = #fruits > 0 and table.concat(fruits, "\n") or "Không có"
+    })
 end
 
-Tabs.Info:AddButton({
-    Title = "🔄 Cập Nhật",
+InfoTab:CreateButton({
+    Name = "🔄 Cập Nhật",
     Callback = function() pcall(updateInfo) end
 })
 
 -- ============ TAB CÀI ĐẶT ============
-Tabs.Set:AddSection("Menu")
-Tabs.Set:AddToggle("AutoRefresh", {
-    Title = "Auto refresh info (3s)", Default = true,
+SetTab:CreateToggle({
+    Name = "Auto refresh info (3s)", CurrentValue = true, Flag = "AutoRefresh",
     Callback = function(v) T.autoRefresh = v end
 })
-Tabs.Set:AddButton({
-    Title = "🗑️ Xóa Toàn Bộ ESP",
+SetTab:CreateButton({
+    Name = "🗑️ Xóa Toàn Bộ ESP",
     Callback = clearAllESP
 })
-
-Tabs.Set:AddSection("Phím Tắt")
-Tabs.Set:AddParagraph({
-    Title = "RightShift",
-    Content = "Bấm RightShift để ẩn/hiện menu.\nHoặc bấm nút tròn 'D' trên màn hình."
-})
-Tabs.Set:AddParagraph({
-    Title = "Ducios v4",
-    Content = "Fluent UI · Tác giả: dmmmmsy\nChỉ dùng cho mục đích học tập."
+SetTab:CreateParagraph({
+    Title = "Ducios v5",
+    Content = "Bấm nút 'D' trên màn hình để ẩn/hiện menu.\nKéo nút 'D' để di chuyển.\nTác giả: dmmmmsy"
 })
 
--- ============ NÚT CHẤM TRÒN NỔI ============
+-- ============ NÚT CHẤM TRÒN — ĐẶT TRONG COREGUI ĐỂ LUÔN NỔI ============
 local floatGui = Instance.new("ScreenGui")
 floatGui.Name = "DuciosFloat"
 floatGui.ResetOnSpawn = false
-floatGui.DisplayOrder = 999999
+floatGui.IgnoreGuiInset = true
+floatGui.DisplayOrder = 2147483647
 floatGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-floatGui.Parent = PlayerGui
+
+-- Ưu tiên: gethui() → CoreGui → PlayerGui
+local placed = false
+if gethui then
+    local ok, h = pcall(gethui)
+    if ok and h then
+        local ok2 = pcall(function() floatGui.Parent = h end)
+        if ok2 and floatGui.Parent then placed = true end
+    end
+end
+if not placed and CoreGui then
+    local ok = pcall(function() floatGui.Parent = CoreGui end)
+    if ok and floatGui.Parent then placed = true end
+end
+if not placed then
+    floatGui.Parent = PlayerGui
+end
+print("[Ducios] Float GUI parented to: " .. (floatGui.Parent and floatGui.Parent.Name or "?"))
 
 local floatBtn = Instance.new("TextButton")
 floatBtn.Name = "ToggleBtn"
 floatBtn.Size = UDim2.new(0, 55, 0, 55)
-floatBtn.Position = UDim2.new(0, 20, 0.5, -27)
+floatBtn.Position = UDim2.new(0, 15, 0.45, 0)
 floatBtn.BackgroundColor3 = Color3.fromRGB(138, 43, 226)
 floatBtn.BorderSizePixel = 0
 floatBtn.Text = "D"
@@ -381,43 +443,14 @@ corner.CornerRadius = UDim.new(1, 0)
 corner.Parent = floatBtn
 
 local stroke = Instance.new("UIStroke")
-stroke.Thickness = 2
+stroke.Thickness = 2.5
 stroke.Color = Color3.fromRGB(255, 255, 255)
-stroke.Transparency = 0.3
+stroke.Transparency = 0.2
 stroke.Parent = floatBtn
 
--- Tìm ScreenGui của Fluent
-local fluentGui
-local function findFluentGui()
-    if CoreGui then
-        local okC, kids = pcall(function() return CoreGui:GetChildren() end)
-        if okC and kids then
-            for _, g in ipairs(kids) do
-                if g:IsA("ScreenGui") then
-                    local n = g.Name:lower()
-                    if n:find("fluent") or n:find("dawid") then
-                        return g
-                    end
-                end
-            end
-        end
-    end
-    for _, g in ipairs(PlayerGui:GetChildren()) do
-        if g:IsA("ScreenGui") and not existing[g] and g ~= floatGui then
-            return g
-        end
-    end
-end
+print("[Ducios] Nút 'D' đã tạo. Bấm để toggle menu.")
 
-task.spawn(function()
-    for i = 1, 30 do
-        task.wait(0.2)
-        fluentGui = findFluentGui()
-        if fluentGui then return end
-    end
-end)
-
--- Kéo nút tròn
+-- Kéo nút
 local dragging, dragStart, startPos
 floatBtn.InputBegan:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -444,13 +477,14 @@ UIS.InputChanged:Connect(function(input)
     end
 end)
 
--- Click để toggle
+-- Click toggle menu
 floatBtn.MouseButton1Click:Connect(function()
-    if not fluentGui or not fluentGui.Parent then
-        fluentGui = findFluentGui()
-    end
-    if fluentGui then
-        fluentGui.Enabled = not fluentGui.Enabled
+    local g = findRayfieldGui()
+    if g then
+        g.Enabled = not g.Enabled
+        print("[Ducios] Menu " .. (g.Enabled and "mở" or "ẩn"))
+    else
+        warn("[Ducios] Chưa tìm thấy GUI Rayfield để toggle!")
     end
 end)
 
@@ -530,8 +564,7 @@ task.spawn(function()
                        and o.Parent:IsA("Tool") and o.Parent.Name:lower():find("fruit") then
                         local d = (hrp.Position - o.Position).Magnitude
                         if d < nearestD and d < T.collectRange then
-                            nearestD = d
-                            nearest = o
+                            nearestD = d; nearest = o
                         end
                     end
                 end
@@ -552,7 +585,6 @@ RunService.Heartbeat:Connect(function(dt)
     scanCd = 0
     local lp = getLocalPos()
 
-    -- FRUIT
     if T.fruitESP then
         local seen = {}
         for _, o in ipairs(Workspace:GetDescendants()) do
@@ -573,7 +605,6 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- CHEST
     if T.chestESP then
         local seen = {}
         for _, o in ipairs(Workspace:GetDescendants()) do
@@ -596,7 +627,6 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- PLAYER
     if T.playerESP then
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer and plr.Character then
@@ -622,7 +652,6 @@ RunService.Heartbeat:Connect(function(dt)
         end
     end
 
-    -- NPC
     if T.npcESP then
         local seen = {}
         for _, npc in ipairs(Workspace:GetDescendants()) do
@@ -654,4 +683,4 @@ task.spawn(function()
 end)
 pcall(updateInfo)
 
-print("[Ducios] ✅ v4 loaded! RightShift hoặc nút 'D' để ẩn/hiện menu.")
+print("[Ducios] ✅ v5 loaded! Bấm nút 'D' để ẩn/hiện menu.")
