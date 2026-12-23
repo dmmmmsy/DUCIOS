@@ -1,6 +1,5 @@
 --================================================
--- DUCIOS BROWSER — Music Player
--- Chrome-style UI with DUCIOS branding
+-- DUCIOS BROWSER v3 — Compact + SoundCloud Panel
 --================================================
 
 local Players      = game:GetService("Players")
@@ -17,86 +16,74 @@ if old then old:Destroy() end
 
 --========= STATE =========
 local state = {
-    tracks        = {},
-    currentIndex  = 0,
-    isPlaying     = false,
-    volume        = 0.5,
-    repeatMode    = "off",     -- off | one | all
-    currentPage   = "home",
-    searchQuery   = "",
-    history       = {},
-    historyIndex  = -1,
-    bookmarks     = {
-        { id = "1837879083", name = "Chill Vibes",  artist = "SoundCloud" },
-        { id = "1837879789", name = "Lo-fi Study",  artist = "SoundCloud" },
-        { id = "1837475963", name = "Deep House",   artist = "SoundCloud" },
-        { id = "1837628490", name = "Trap Nation",  artist = "SoundCloud" },
-        { id = "1838085132", name = "EDM Mix",      artist = "SoundCloud" },
-        { id = "1838102627", name = "R&B Chill",    artist = "SoundCloud" },
+    tracks       = {},
+    currentIndex = 0,
+    isPlaying    = false,
+    volume       = 0.5,
+    repeatMode   = "off",
+    page         = "home",   -- home | search | playing | sc
+    query        = "",
+    scLinks      = {
+        "https://m.soundcloud.com/artist/chill-lofi",
+        "https://m.soundcloud.com/artist/deep-house",
+        "https://m.soundcloud.com/artist/trap-nation",
+    },
+    bookmarks = {
+        { id = "1837879083", name = "Chill Vibes" },
+        { id = "1837879789", name = "Lo-fi Study" },
+        { id = "1837475963", name = "Deep House"  },
+        { id = "1837628490", name = "Trap Nation" },
     },
 }
 
 --========= AUDIO =========
 local audio = Instance.new("Sound")
-audio.Volume  = state.volume
-audio.Parent  = SoundService
+audio.Volume = state.volume
+audio.Parent = SoundService
 
 --========= HELPERS =========
-local function fmtTime(s)
+local fmtTime = function(s)
     s = math.floor(s or 0)
     return string.format("%d:%02d", math.floor(s/60), s % 60)
 end
 
-local function setVolume(v)
-    state.volume = math.clamp(v, 0, 1)
-    audio.Volume = state.volume
-end
-
---========= PLAYBACK LOGIC =========
-local refreshPage, updatePlayerBar -- forward refs
+local refreshPage, updateBar
 
 local function playIndex(i)
-    if not state.tracks[i] then return end
-    state.currentIndex = i
     local t = state.tracks[i]
+    if not t then return end
+    state.currentIndex = i
     audio:Stop()
     audio.SoundId = "rbxassetid://" .. tostring(t.id)
     audio.Looped  = (state.repeatMode == "one")
     audio:Play()
     state.isPlaying = true
-    if refreshPage    then refreshPage()    end
-    if updatePlayerBar then updatePlayerBar() end
+    if refreshPage then refreshPage() end
+    if updateBar   then updateBar()   end
 end
 
 local function playDirect(id, name)
-    state.tracks = { { id = tostring(id), name = name or ("Track " .. id), artist = "Direct URL" } }
+    state.tracks = { { id = tostring(id), name = name or ("Track " .. id) } }
     playIndex(1)
-    state.currentPage = "playing"
+    state.page = "playing"
     if refreshPage then refreshPage() end
 end
 
 local function togglePlay()
-    if not audio.SoundId or audio.SoundId == "" then return end
-    if audio.IsPlaying then
-        audio:Pause()
-        state.isPlaying = false
-    else
-        audio:Resume()
-        state.isPlaying = true
-    end
-    if updatePlayerBar then updatePlayerBar() end
-    if state.currentPage == "playing" and refreshPage then refreshPage() end
+    if audio.SoundId == "" then return end
+    if audio.IsPlaying then audio:Pause(); state.isPlaying = false
+    else audio:Resume(); state.isPlaying = true end
+    if updateBar then updateBar() end
+    if state.page == "playing" and refreshPage then refreshPage() end
 end
 
 local function nextTrack()
     if #state.tracks == 0 then return end
     local i = state.currentIndex + 1
     if i > #state.tracks then
-        if state.repeatMode == "all" then i = 1
-        else
+        if state.repeatMode == "all" then i = 1 else
             audio:Stop(); state.isPlaying = false
-            if updatePlayerBar then updatePlayerBar() end
-            return
+            if updateBar then updateBar() end; return
         end
     end
     playIndex(i)
@@ -113,33 +100,29 @@ audio.Ended:Connect(function()
     if state.repeatMode == "one" then audio:Play() else nextTrack() end
 end)
 
---========= SEARCH (HTTP) =========
+--========= SEARCH =========
 local function searchTracks(query)
-    state.searchQuery = query
+    state.query = query
     state.tracks = {}
 
     local ok, raw = pcall(function()
-        local url = "https://apis.roblox.com/toolbox-service/v1/marketplace/3?limit=25&keyword="
-                    .. HttpService:UrlEncode(query)
-        return game:HttpGet(url)
+        return game:HttpGet(
+            "https://apis.roblox.com/toolbox-service/v1/marketplace/3?limit=20&keyword="
+            .. HttpService:UrlEncode(query)
+        )
     end)
 
     if ok and raw then
         local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
         if ok2 and type(data) == "table" then
-            local items = data.data or {}
-            for _, it in ipairs(items) do
+            for _, it in ipairs(data.data or {}) do
                 local id = (it.asset and it.asset.id) or it.id or it.assetId
                 local nm = it.name or it.Name or "Track"
-                local cr = (it.creator and it.creator.name) or it.creatorName or "Roblox"
-                if id then
-                    table.insert(state.tracks, { id = tostring(id), name = nm, artist = cr })
-                end
+                if id then table.insert(state.tracks, { id = tostring(id), name = nm }) end
             end
         end
     end
 
-    -- Fallback: filter bookmarks
     if #state.tracks == 0 then
         for _, b in ipairs(state.bookmarks) do
             if b.name:lower():find(query:lower(), 1, true) then
@@ -148,12 +131,23 @@ local function searchTracks(query)
         end
     end
 
-    state.currentPage = "search"
+    state.page = "search"
     if refreshPage then refreshPage() end
 end
 
---========= UI =========
-local W, H = 750, 520
+-- Parse SoundCloud mobile link → tên bài
+local function parseSC(url)
+    url = url:gsub("^%s+", ""):gsub("%s+$", "")
+    if not url:lower():find("soundcloud%.com") then return nil end
+    -- m.soundcloud.com/artist/track-name  hoặc  soundcloud.com/artist/track
+    local slug = url:match("soundcloud%.com/[^/]+/([^/?#]+)")
+    if not slug then return nil end
+    slug = slug:gsub("%-", " "):gsub("_", " ")
+    return slug
+end
+
+--========= UI (COMPACT) =========
+local W, H = 420, 380
 
 local gui = Instance.new("ScreenGui")
 gui.Name           = "DUCIOS_BROWSER"
@@ -166,672 +160,542 @@ gui.Parent         = pg
 local win = Instance.new("Frame")
 win.Size             = UDim2.new(0, W, 0, H)
 win.Position         = UDim2.new(0.5, -W/2, 0.5, -H/2)
-win.BackgroundColor3 = Color3.fromRGB(32, 32, 37)
+win.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
 win.BorderSizePixel  = 0
 win.Active           = true
 win.Draggable        = true
 win.Parent           = gui
 
-local wc = Instance.new("UICorner"); wc.CornerRadius = UDim.new(0, 10); wc.Parent = win
-local ws = Instance.new("UIStroke"); ws.Color = Color3.fromRGB(100, 60, 160); ws.Thickness = 1.5; ws.Transparency = 0.5; ws.Parent = win
+local wc = Instance.new("UICorner"); wc.CornerRadius = UDim.new(0, 8); wc.Parent = win
+local ws = Instance.new("UIStroke"); ws.Color = Color3.fromRGB(100, 60, 160); ws.Thickness = 1.2; ws.Transparency = 0.5; ws.Parent = win
 
 --========= TITLE BAR =========
 local titleBar = Instance.new("Frame")
-titleBar.Size = UDim2.new(1, 0, 0, 34)
-titleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 32)
+titleBar.Size = UDim2.new(1, 0, 0, 28)
+titleBar.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
 titleBar.BorderSizePixel = 0
 titleBar.Parent = win
 
-local tbc = Instance.new("UICorner"); tbc.CornerRadius = UDim.new(0, 10); tbc.Parent = titleBar
-local tbfix = Instance.new("Frame")
-tbfix.Size = UDim2.new(1, 0, 0, 10); tbfix.Position = UDim2.new(0, 0, 1, -10)
-tbfix.BackgroundColor3 = Color3.fromRGB(28, 28, 32); tbfix.BorderSizePixel = 0; tbfix.Parent = titleBar
+local tbc = Instance.new("UICorner"); tbc.CornerRadius = UDim.new(0, 8); tbc.Parent = titleBar
+local tbf = Instance.new("Frame")
+tbf.Size = UDim2.new(1, 0, 0, 8); tbf.Position = UDim2.new(0, 0, 1, -8)
+tbf.BackgroundColor3 = Color3.fromRGB(24, 24, 28); tbf.BorderSizePixel = 0; tbf.Parent = titleBar
 
 for i = 1, 3 do
-    local dot = Instance.new("Frame")
-    dot.Size = UDim2.new(0, 12, 0, 12)
-    dot.Position = UDim2.new(0, 14 + (i-1)*18, 0.5, -6)
-    dot.BackgroundColor3 = (i == 3) and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(60, 60, 70)
-    dot.BorderSizePixel = 0
-    dot.Parent = titleBar
-    local dc = Instance.new("UICorner"); dc.CornerRadius = UDim.new(1, 0); dc.Parent = dot
+    local d = Instance.new("Frame")
+    d.Size = UDim2.new(0, 10, 0, 10)
+    d.Position = UDim2.new(0, 10 + (i-1)*15, 0.5, -5)
+    d.BackgroundColor3 = (i==3) and Color3.fromRGB(255, 90, 90) or Color3.fromRGB(55, 55, 65)
+    d.BorderSizePixel = 0; d.Parent = titleBar
+    local dc = Instance.new("UICorner"); dc.CornerRadius = UDim.new(1, 0); dc.Parent = d
 end
 
-local activeTab = Instance.new("Frame")
-activeTab.Size = UDim2.new(0, 180, 0, 26)
-activeTab.Position = UDim2.new(0, 80, 0, 4)
-activeTab.BackgroundColor3 = Color3.fromRGB(48, 48, 55)
-activeTab.BorderSizePixel = 0
-activeTab.Parent = titleBar
-local atc = Instance.new("UICorner"); atc.CornerRadius = UDim.new(0, 6); atc.Parent = activeTab
-
-local tabIcon = Instance.new("TextLabel")
-tabIcon.Size = UDim2.new(0, 20, 1, 0); tabIcon.Position = UDim2.new(0, 6, 0, 0)
-tabIcon.BackgroundTransparency = 1
-tabIcon.Text = "🎵"; tabIcon.TextColor3 = Color3.fromRGB(255, 100, 60); tabIcon.TextSize = 14
-tabIcon.Parent = activeTab
-
-local tabText = Instance.new("TextLabel")
-tabText.Size = UDim2.new(1, -30, 1, 0); tabText.Position = UDim2.new(0, 26, 0, 0)
-tabText.BackgroundTransparency = 1
-tabText.Text = "DUCIOS Music"; tabText.TextColor3 = Color3.fromRGB(220, 220, 230)
-tabText.TextSize = 12; tabText.Font = Enum.Font.GothamMedium
-tabText.TextXAlignment = Enum.TextXAlignment.Left
-tabText.Parent = activeTab
+local tabLbl = Instance.new("TextLabel")
+tabLbl.Size = UDim2.new(1, -140, 1, 0); tabLbl.Position = UDim2.new(0, 60, 0, 0)
+tabLbl.BackgroundTransparency = 1
+tabLbl.Text = "🎵 DUCIOS Music"
+tabLbl.TextColor3 = Color3.fromRGB(210, 210, 225)
+tabLbl.TextSize = 11; tabLbl.Font = Enum.Font.GothamMedium
+tabLbl.TextXAlignment = Enum.TextXAlignment.Left
+tabLbl.Parent = titleBar
 
 local brand = Instance.new("TextLabel")
-brand.Size = UDim2.new(0, 120, 1, 0); brand.Position = UDim2.new(1, -130, 0, 0)
+brand.Size = UDim2.new(0, 80, 1, 0); brand.Position = UDim2.new(1, -85, 0, 0)
 brand.BackgroundTransparency = 1
 brand.Text = "DUCIOS"; brand.TextColor3 = Color3.fromRGB(180, 120, 255)
-brand.TextSize = 13; brand.Font = Enum.Font.GothamBold
+brand.TextSize = 12; brand.Font = Enum.Font.GothamBold
 brand.TextXAlignment = Enum.TextXAlignment.Right
 brand.Parent = titleBar
 
---========= ADDRESS BAR =========
-local addrBar = Instance.new("Frame")
-addrBar.Size = UDim2.new(1, 0, 0, 40)
-addrBar.Position = UDim2.new(0, 0, 0, 34)
-addrBar.BackgroundColor3 = Color3.fromRGB(32, 32, 37)
-addrBar.BorderSizePixel = 0
-addrBar.Parent = win
+--========= URL BAR =========
+local addr = Instance.new("Frame")
+addr.Size = UDim2.new(1, 0, 0, 34)
+addr.Position = UDim2.new(0, 0, 0, 28)
+addr.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
+addr.BorderSizePixel = 0
+addr.Parent = win
 
-local function mkNavBtn(icon, xPos, cb)
+local function mkNav(icon, x, cb)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, 28, 0, 28)
-    b.Position = UDim2.new(0, xPos, 0.5, -14)
+    b.Size = UDim2.new(0, 24, 0, 24); b.Position = UDim2.new(0, x, 0.5, -12)
     b.BackgroundColor3 = Color3.fromRGB(45, 45, 52)
     b.Text = icon; b.TextColor3 = Color3.fromRGB(200, 200, 220)
-    b.TextSize = 16; b.Font = Enum.Font.GothamBold
-    b.AutoButtonColor = true; b.Parent = addrBar
-    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = b
+    b.TextSize = 14; b.Font = Enum.Font.GothamBold
+    b.AutoButtonColor = true; b.Parent = addr
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = b
     b.Activated:Connect(function() if cb then cb() end end)
-    return b
 end
 
-local function goBack()
-    if state.historyIndex > 0 then
-        state.historyIndex = state.historyIndex - 1
-        local p = state.history[state.historyIndex]
-        state.currentPage = p.page
-        state.searchQuery = p.query or ""
-        if refreshPage then refreshPage() end
-    end
-end
-
-local function goFwd()
-    if state.historyIndex < #state.history - 1 then
-        state.historyIndex = state.historyIndex + 1
-        local p = state.history[state.historyIndex]
-        state.currentPage = p.page
-        state.searchQuery = p.query or ""
-        if refreshPage then refreshPage() end
-    end
-end
-
-mkNavBtn("←", 8, goBack)
-mkNavBtn("→", 40, goFwd)
-mkNavBtn("↻", 72, function()
-    if state.currentPage == "search" and state.searchQuery ~= "" then
-        searchTracks(state.searchQuery)
-    end
+mkNav("←", 6, function()
+    state.page = "home"; if refreshPage then refreshPage() end
+end)
+mkNav("↻", 32, function()
+    if state.page == "search" and state.query ~= "" then searchTracks(state.query) end
 end)
 
 local urlBox = Instance.new("TextBox")
-urlBox.Size = UDim2.new(1, -240, 0, 30)
-urlBox.Position = UDim2.new(0, 112, 0.5, -15)
+urlBox.Size = UDim2.new(1, -120, 0, 24)
+urlBox.Position = UDim2.new(0, 62, 0.5, -12)
 urlBox.BackgroundColor3 = Color3.fromRGB(45, 45, 52)
 urlBox.Text = "ducios://home"
-urlBox.PlaceholderText = "Nhập rbxassetid://ID, link soundcloud, hoặc từ khoá..."
+urlBox.PlaceholderText = "rbxassetid://ID hoặc m.soundcloud.com/..."
 urlBox.TextColor3 = Color3.fromRGB(230, 230, 240)
 urlBox.PlaceholderColor3 = Color3.fromRGB(130, 130, 140)
-urlBox.TextSize = 13
-urlBox.Font = Enum.Font.GothamMedium
-urlBox.ClearTextOnFocus = false
-urlBox.Parent = addrBar
+urlBox.TextSize = 11; urlBox.Font = Enum.Font.GothamMedium
+urlBox.ClearTextOnFocus = false; urlBox.Parent = addr
 local ubc = Instance.new("UICorner"); ubc.CornerRadius = UDim.new(1, 0); ubc.Parent = urlBox
 
 local goBtn = Instance.new("TextButton")
-goBtn.Size = UDim2.new(0, 70, 0, 30)
-goBtn.Position = UDim2.new(1, -80, 0.5, -15)
+goBtn.Size = UDim2.new(0, 50, 0, 24); goBtn.Position = UDim2.new(1, -56, 0.5, -12)
 goBtn.BackgroundColor3 = Color3.fromRGB(120, 55, 190)
 goBtn.Text = "Đi"; goBtn.TextColor3 = Color3.new(1,1,1)
-goBtn.TextSize = 13; goBtn.Font = Enum.Font.GothamBold
-goBtn.Parent = addrBar
+goBtn.TextSize = 11; goBtn.Font = Enum.Font.GothamBold
+goBtn.Parent = addr
 local gbc = Instance.new("UICorner"); gbc.CornerRadius = UDim.new(1, 0); gbc.Parent = goBtn
 
-local function navigateTo(input)
+local function navigate(input)
     if not input or input == "" then return end
     local u = input:gsub("^%s+", ""):gsub("%s+$", "")
-    table.insert(state.history, { page = state.currentPage, query = state.searchQuery, url = u })
-    state.historyIndex = #state.history - 1
 
-    local directId = u:match("rbxassetid://(%d+)") or u:match("^(%d+)$")
-    if directId then
-        playDirect(directId, "Track " .. directId)
-        urlBox.Text = "rbxassetid://" .. directId
-        return
-    end
+    local id = u:match("rbxassetid://(%d+)") or u:match("^(%d+)$")
+    if id then playDirect(id); urlBox.Text = "rbxassetid://" .. id; return end
 
     if u:lower():find("soundcloud%.com") then
-        local query = u:match("soundcloud%.com/[^/]+/([^/?#]+)") or "soundcloud"
-        query = query:gsub("%-", " ")
-        searchTracks(query)
-        urlBox.Text = "ducios://search/" .. query
+        local q = parseSC(u)
+        if q then
+            urlBox.Text = "sc://" .. q
+            searchTracks(q)
+        end
         return
     end
 
-    if u:lower() == "ducios://home" or u:lower() == "home" then
-        state.currentPage = "home"
-        if refreshPage then refreshPage() end
-        return
+    if u:lower() == "home" or u:lower() == "ducios://home" then
+        state.page = "home"; if refreshPage then refreshPage() end; return
     end
 
     searchTracks(u)
-    urlBox.Text = "ducios://search/" .. u
 end
 
-goBtn.Activated:Connect(function() navigateTo(urlBox.Text) end)
-urlBox.FocusLost:Connect(function(enter) if enter then navigateTo(urlBox.Text) end end)
+goBtn.Activated:Connect(function() navigate(urlBox.Text) end)
+urlBox.FocusLost:Connect(function(e) if e then navigate(urlBox.Text) end end)
 
---========= BODY =========
-local body = Instance.new("Frame")
-body.Size = UDim2.new(1, 0, 1, -34-40-56)
-body.Position = UDim2.new(0, 0, 0, 74)
-body.BackgroundColor3 = Color3.fromRGB(38, 38, 44)
-body.BorderSizePixel = 0
-body.Parent = win
+--========= SIDE BUTTONS (tab nhỏ) =========
+local sideRow = Instance.new("Frame")
+sideRow.Size = UDim2.new(1, 0, 0, 26)
+sideRow.Position = UDim2.new(0, 0, 0, 62)
+sideRow.BackgroundColor3 = Color3.fromRGB(24, 24, 28)
+sideRow.BorderSizePixel = 0
+sideRow.Parent = win
 
--- SIDEBAR
-local sidebar = Instance.new("Frame")
-sidebar.Size = UDim2.new(0, 170, 1, 0)
-sidebar.BackgroundColor3 = Color3.fromRGB(30, 30, 36)
-sidebar.BorderSizePixel = 0
-sidebar.Parent = body
-
-local sideTitle = Instance.new("TextLabel")
-sideTitle.Size = UDim2.new(1, 0, 0, 26)
-sideTitle.Position = UDim2.new(0, 12, 0, 6)
-sideTitle.BackgroundTransparency = 1
-sideTitle.Text = "THƯ VIỆN"
-sideTitle.TextColor3 = Color3.fromRGB(150, 100, 220)
-sideTitle.TextSize = 11
-sideTitle.Font = Enum.Font.GothamBold
-sideTitle.TextXAlignment = Enum.TextXAlignment.Left
-sideTitle.Parent = sidebar
-
-local sidePad = Instance.new("Frame")
-sidePad.Size = UDim2.new(1, -12, 1, -40)
-sidePad.Position = UDim2.new(0, 8, 0, 32)
-sidePad.BackgroundTransparency = 1
-sidePad.Parent = sidebar
-
-local sideScroll = Instance.new("ScrollingFrame")
-sideScroll.Size = UDim2.fromScale(1, 1)
-sideScroll.BackgroundTransparency = 1
-sideScroll.BorderSizePixel = 0
-sideScroll.ScrollBarThickness = 3
-sideScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-sideScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-sideScroll.Parent = sidePad
-
-local sideLayout = Instance.new("UIListLayout")
-sideLayout.Padding = UDim.new(0, 3)
-sideLayout.Parent = sideScroll
-
-local function mkSideItem(icon, text, cb)
+local function mkSideTab(icon, text, x, cb)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(1, 0, 0, 28)
-    b.BackgroundColor3 = Color3.fromRGB(38, 38, 44)
-    b.Text = "  " .. icon .. "  " .. text
-    b.TextColor3 = Color3.fromRGB(210, 210, 220)
-    b.TextSize = 12
-    b.Font = Enum.Font.GothamMedium
-    b.TextXAlignment = Enum.TextXAlignment.Left
-    b.AutoButtonColor = true
-    b.Parent = sideScroll
+    b.Size = UDim2.new(0, 96, 0, 20); b.Position = UDim2.new(0, x, 0.5, -10)
+    b.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+    b.Text = icon .. " " .. text
+    b.TextColor3 = Color3.fromRGB(200, 200, 215)
+    b.TextSize = 10; b.Font = Enum.Font.GothamMedium
+    b.AutoButtonColor = true; b.Parent = sideRow
     local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = b
     b.Activated:Connect(function() if cb then cb() end end)
-    return b
 end
 
-mkSideItem("🏠", "Trang chủ", function()
-    state.currentPage = "home"; urlBox.Text = "ducios://home"
+mkSideTab("🏠", "Trang chủ", 6, function()
+    state.page = "home"; urlBox.Text = "ducios://home"
     if refreshPage then refreshPage() end
 end)
-mkSideItem("🔍", "Tìm kiếm", function()
-    state.currentPage = "search"; urlBox.Text = "ducios://search"
+mkSideTab("🔍", "Tìm kiếm", 106, function()
+    state.page = "search"; urlBox.Text = "ducios://search"
     if refreshPage then refreshPage() end
 end)
-mkSideItem("🎵", "Đang phát", function()
+mkSideTab("☁️", "SoundCloud", 206, function()
+    state.page = "sc"; urlBox.Text = "sc://links"
+    if refreshPage then refreshPage() end
+end)
+mkSideTab("🎵", "Đang phát", 306, function()
     if state.currentIndex > 0 then
-        state.currentPage = "playing"
-        if refreshPage then refreshPage() end
+        state.page = "playing"; if refreshPage then refreshPage() end
     end
 end)
 
--- CONTENT
+--========= CONTENT =========
 local content = Instance.new("Frame")
-content.Size = UDim2.new(1, -170, 1, 0)
-content.Position = UDim2.new(0, 170, 0, 0)
-content.BackgroundColor3 = Color3.fromRGB(38, 38, 44)
+content.Size = UDim2.new(1, 0, 1, -88 - 62)
+content.Position = UDim2.new(0, 0, 0, 88)
+content.BackgroundColor3 = Color3.fromRGB(36, 36, 42)
 content.BorderSizePixel = 0
-content.Parent = body
+content.Parent = win
 
-local contentScroll = Instance.new("ScrollingFrame")
-contentScroll.Size = UDim2.new(1, -20, 1, -20)
-contentScroll.Position = UDim2.new(0, 10, 0, 10)
-contentScroll.BackgroundTransparency = 1
-contentScroll.BorderSizePixel = 0
-contentScroll.ScrollBarThickness = 4
-contentScroll.ScrollBarImageColor3 = Color3.fromRGB(120, 55, 190)
-contentScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-contentScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-contentScroll.Parent = content
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -12, 1, -12)
+scroll.Position = UDim2.new(0, 6, 0, 6)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 3
+scroll.ScrollBarImageColor3 = Color3.fromRGB(120, 55, 190)
+scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.Parent = content
 
-local contentLayout = Instance.new("UIListLayout")
-contentLayout.Padding = UDim.new(0, 6)
-contentLayout.SortOrder = Enum.SortOrder.LayoutOrder
-contentLayout.Parent = contentScroll
+local layout = Instance.new("UIListLayout")
+layout.Padding = UDim.new(0, 4)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
+layout.Parent = scroll
 
--- PLAYER BAR
-local playerBar = Instance.new("Frame")
-playerBar.Size = UDim2.new(1, 0, 0, 56)
-playerBar.Position = UDim2.new(0, 0, 1, -56)
-playerBar.BackgroundColor3 = Color3.fromRGB(26, 26, 30)
-playerBar.BorderSizePixel = 0
-playerBar.Parent = win
+--========= PLAYER BAR =========
+local pbar = Instance.new("Frame")
+pbar.Size = UDim2.new(1, 0, 0, 62)
+pbar.Position = UDim2.new(0, 0, 1, -62)
+pbar.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+pbar.BorderSizePixel = 0
+pbar.Parent = win
 
 local nowName = Instance.new("TextLabel")
-nowName.Size = UDim2.new(0, 160, 0, 18)
-nowName.Position = UDim2.new(0, 12, 0, 8)
+nowName.Size = UDim2.new(0, 130, 0, 16)
+nowName.Position = UDim2.new(0, 10, 0, 6)
 nowName.BackgroundTransparency = 1
 nowName.Text = "Chưa phát gì"
 nowName.TextColor3 = Color3.fromRGB(230, 230, 240)
-nowName.TextSize = 12
-nowName.Font = Enum.Font.GothamBold
+nowName.TextSize = 11; nowName.Font = Enum.Font.GothamBold
 nowName.TextXAlignment = Enum.TextXAlignment.Left
 nowName.TextTruncate = Enum.TextTruncate.AtEnd
-nowName.Parent = playerBar
+nowName.Parent = pbar
 
 local nowArtist = Instance.new("TextLabel")
-nowArtist.Size = UDim2.new(0, 160, 0, 16)
-nowArtist.Position = UDim2.new(0, 12, 0, 26)
+nowArtist.Size = UDim2.new(0, 130, 0, 14)
+nowArtist.Position = UDim2.new(0, 10, 0, 22)
 nowArtist.BackgroundTransparency = 1
-nowArtist.Text = "DUCIOS Music"
-nowArtist.TextColor3 = Color3.fromRGB(160, 160, 175)
-nowArtist.TextSize = 10
-nowArtist.Font = Enum.Font.GothamMedium
+nowArtist.Text = "DUCIOS"
+nowArtist.TextColor3 = Color3.fromRGB(150, 150, 165)
+nowArtist.TextSize = 9; nowArtist.Font = Enum.Font.GothamMedium
 nowArtist.TextXAlignment = Enum.TextXAlignment.Left
 nowArtist.TextTruncate = Enum.TextTruncate.AtEnd
-nowArtist.Parent = playerBar
-
-local ctrlFrame = Instance.new("Frame")
-ctrlFrame.Size = UDim2.new(0, 120, 0, 30)
-ctrlFrame.Position = UDim2.new(0, 185, 0.5, -15)
-ctrlFrame.BackgroundTransparency = 1
-ctrlFrame.Parent = playerBar
+nowArtist.Parent = pbar
 
 local function mkCtrl(icon, x, cb, sz)
-    sz = sz or 30
+    sz = sz or 28
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, sz, 0, sz)
-    b.Position = UDim2.new(0, x, 0.5, -sz/2)
+    b.Size = UDim2.new(0, sz, 0, sz); b.Position = UDim2.new(0, x, 0, 8)
     b.BackgroundColor3 = Color3.fromRGB(45, 45, 52)
-    b.Text = icon
-    b.TextColor3 = Color3.fromRGB(220, 220, 230)
-    b.TextSize = sz >= 36 and 16 or 14
-    b.Font = Enum.Font.GothamBold
-    b.AutoButtonColor = true
-    b.Parent = ctrlFrame
+    b.Text = icon; b.TextColor3 = Color3.fromRGB(220, 220, 230)
+    b.TextSize = sz >= 32 and 14 or 12; b.Font = Enum.Font.GothamBold
+    b.AutoButtonColor = true; b.Parent = pbar
     local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(1, 0); c.Parent = b
     b.Activated:Connect(function() if cb then cb() end end)
     return b
 end
 
-mkCtrl("⏮", 0, prevTrack, 30)
-local playBtn = mkCtrl("▶", 40, togglePlay, 36)
-mkCtrl("⏭", 85, nextTrack, 30)
+mkCtrl("⏮", 146, prevTrack, 26)
+local playBtn = mkCtrl("▶", 176, togglePlay, 32)
+mkCtrl("⏭", 212, nextTrack, 26)
 
--- SEEK
 local seekBar = Instance.new("Frame")
-seekBar.Size = UDim2.new(0, 220, 0, 4)
-seekBar.Position = UDim2.new(0, 320, 0.5, -2)
-seekBar.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
-seekBar.BorderSizePixel = 0
-seekBar.Parent = playerBar
+seekBar.Size = UDim2.new(1, -12, 0, 4)
+seekBar.Position = UDim2.new(0, 6, 0, 44)
+seekBar.BackgroundColor3 = Color3.fromRGB(50, 50, 60)
+seekBar.BorderSizePixel = 0; seekBar.Parent = pbar
 local sbc = Instance.new("UICorner"); sbc.CornerRadius = UDim.new(1, 0); sbc.Parent = seekBar
 
 local seekFill = Instance.new("Frame")
 seekFill.Size = UDim2.new(0, 0, 1, 0)
 seekFill.BackgroundColor3 = Color3.fromRGB(120, 55, 190)
-seekFill.BorderSizePixel = 0
-seekFill.Parent = seekBar
+seekFill.BorderSizePixel = 0; seekFill.Parent = seekBar
 local sfc = Instance.new("UICorner"); sfc.CornerRadius = UDim.new(1, 0); sfc.Parent = seekFill
 
-local seekBtn = Instance.new("TextButton")
-seekBtn.Size = UDim2.fromScale(1, 1); seekBtn.BackgroundTransparency = 1
-seekBtn.Text = ""; seekBtn.Parent = seekBar
+local curT = Instance.new("TextLabel")
+curT.Size = UDim2.new(0, 34, 0, 12); curT.Position = UDim2.new(0, 6, 1, -14)
+curT.BackgroundTransparency = 1; curT.Text = "0:00"
+curT.TextColor3 = Color3.fromRGB(150, 150, 165); curT.TextSize = 9
+curT.Font = Enum.Font.GothamMedium; curT.Parent = pbar
 
-local curTime = Instance.new("TextLabel")
-curTime.Size = UDim2.new(0, 36, 0, 16)
-curTime.Position = UDim2.new(0, 320, 0, 6)
-curTime.BackgroundTransparency = 1
-curTime.Text = "0:00"; curTime.TextColor3 = Color3.fromRGB(160, 160, 175)
-curTime.TextSize = 10; curTime.Font = Enum.Font.GothamMedium
-curTime.Parent = playerBar
+local durT = Instance.new("TextLabel")
+durT.Size = UDim2.new(0, 34, 0, 12); durT.Position = UDim2.new(1, -40, 1, -14)
+durT.BackgroundTransparency = 1; durT.Text = "0:00"
+durT.TextColor3 = Color3.fromRGB(150, 150, 165); durT.TextSize = 9
+durT.Font = Enum.Font.GothamMedium; durT.TextXAlignment = Enum.TextXAlignment.Right
+durT.Parent = pbar
 
-local durTime = Instance.new("TextLabel")
-durTime.Size = UDim2.new(0, 36, 0, 16)
-durTime.Position = UDim2.new(0, 504, 0, 6)
-durTime.BackgroundTransparency = 1
-durTime.Text = "0:00"; durTime.TextColor3 = Color3.fromRGB(160, 160, 175)
-durTime.TextSize = 10; durTime.Font = Enum.Font.GothamMedium
-durTime.TextXAlignment = Enum.TextXAlignment.Right
-durTime.Parent = playerBar
+local volBox = Instance.new("TextBox")
+volBox.Size = UDim2.new(0, 50, 0, 20)
+volBox.Position = UDim2.new(1, -58, 0, 32)
+volBox.BackgroundColor3 = Color3.fromRGB(45, 45, 52)
+volBox.Text = "50%"; volBox.TextColor3 = Color3.fromRGB(200, 200, 215)
+volBox.TextSize = 10; volBox.Font = Enum.Font.GothamBold
+volBox.Parent = pbar
+local vbc = Instance.new("UICorner"); vbc.CornerRadius = UDim.new(0, 5); vbc.Parent = volBox
+volBox.FocusLost:Connect(function()
+    local n = tonumber(volBox.Text:match("%d+"))
+    if n then audio.Volume = math.clamp(n/100, 0, 1); state.volume = audio.Volume end
+    volBox.Text = tostring(math.floor(audio.Volume*100)) .. "%"
+end)
 
--- VOLUME
-local volIcon = Instance.new("TextLabel")
-volIcon.Size = UDim2.new(0, 20, 0, 20)
-volIcon.Position = UDim2.new(1, -140, 0.5, -10)
-volIcon.BackgroundTransparency = 1
-volIcon.Text = "🔊"; volIcon.TextColor3 = Color3.fromRGB(200, 200, 220)
-volIcon.TextSize = 14; volIcon.Parent = playerBar
-
-local volBar = Instance.new("Frame")
-volBar.Size = UDim2.new(0, 100, 0, 4)
-volBar.Position = UDim2.new(1, -115, 0.5, -2)
-volBar.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
-volBar.BorderSizePixel = 0
-volBar.Parent = playerBar
-local vbc = Instance.new("UICorner"); vbc.CornerRadius = UDim.new(1, 0); vbc.Parent = volBar
-
-local volFill = Instance.new("Frame")
-volFill.Size = UDim2.new(0.5, 0, 1, 0)
-volFill.BackgroundColor3 = Color3.fromRGB(120, 55, 190)
-volFill.BorderSizePixel = 0
-volFill.Parent = volBar
-local vfc = Instance.new("UICorner"); vfc.CornerRadius = UDim.new(1, 0); vfc.Parent = volFill
-
-local volBtn = Instance.new("TextButton")
-volBtn.Size = UDim2.fromScale(1, 1); volBtn.BackgroundTransparency = 1
-volBtn.Text = ""; volBtn.Parent = volBar
-
--- SEEK & VOLUME INTERACTION
+-- SEEK INPUT
 local seeking = false
-local function seekFromX(x)
-    local abs = seekBar.AbsolutePosition.X
-    local w = seekBar.AbsoluteSize.X
+local function seekTo(x)
+    local a = seekBar.AbsolutePosition.X; local w = seekBar.AbsoluteSize.X
     if w <= 0 then return end
-    local p = math.clamp((x - abs) / w, 0, 1)
+    local p = math.clamp((x - a)/w, 0, 1)
     seekFill.Size = UDim2.new(p, 0, 1, 0)
     if audio.TimeLength > 0 then audio.TimePosition = audio.TimeLength * p end
 end
-
-seekBtn.InputBegan:Connect(function(i)
+seekBar.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        seeking = true; seekFromX(i.Position.X)
+        seeking = true; seekTo(i.Position.X)
     end
 end)
 UIS.InputChanged:Connect(function(i)
     if seeking and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-        seekFromX(i.Position.X)
-    end
-end)
-
-local vAdjusting = false
-local function volFromX(x)
-    local abs = volBar.AbsolutePosition.X
-    local w = volBar.AbsoluteSize.X
-    if w <= 0 then return end
-    local p = math.clamp((x - abs) / w, 0, 1)
-    volFill.Size = UDim2.new(p, 0, 1, 0)
-    setVolume(p)
-end
-volBtn.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        vAdjusting = true; volFromX(i.Position.X)
-    end
-end)
-UIS.InputChanged:Connect(function(i)
-    if vAdjusting and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-        volFromX(i.Position.X)
+        seekTo(i.Position.X)
     end
 end)
 UIS.InputEnded:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        seeking = false; vAdjusting = false
+        seeking = false
     end
 end)
 
 --========= UPDATE BAR =========
-updatePlayerBar = function()
+updateBar = function()
     if state.currentIndex > 0 and state.tracks[state.currentIndex] then
-        local t = state.tracks[state.currentIndex]
-        nowName.Text = t.name
-        nowArtist.Text = t.artist or "Unknown"
-    else
-        nowName.Text = "Chưa phát gì"
-        nowArtist.Text = "DUCIOS Music"
+        nowName.Text = state.tracks[state.currentIndex].name
+        nowArtist.Text = state.tracks[state.currentIndex].artist or "Roblox Audio"
     end
     playBtn.Text = state.isPlaying and "⏸" or "▶"
 end
 
 --========= REFRESH PAGE =========
 refreshPage = function()
-    for _, c in ipairs(contentScroll:GetChildren()) do
-        if c:IsA("Frame") or c:IsA("TextLabel") or c:IsA("TextButton") then c:Destroy() end
+    for _, c in ipairs(scroll:GetChildren()) do
+        if not c:IsA("UIListLayout") then c:Destroy() end
     end
 
-    if state.currentPage == "home" then
-        local header = Instance.new("TextLabel")
-        header.Size = UDim2.new(1, 0, 0, 30)
-        header.BackgroundTransparency = 1
-        header.Text = "🎵  DUCIOS Music — SoundCloud style"
-        header.TextColor3 = Color3.fromRGB(200, 140, 255)
-        header.TextSize = 15
-        header.Font = Enum.Font.GothamBold
-        header.TextXAlignment = Enum.TextXAlignment.Left
-        header.Parent = contentScroll
+    -- HOME
+    if state.page == "home" then
+        local h = Instance.new("TextLabel")
+        h.Size = UDim2.new(1, 0, 0, 22); h.BackgroundTransparency = 1
+        h.Text = "🎵  DUCIOS Music"
+        h.TextColor3 = Color3.fromRGB(200, 140, 255)
+        h.TextSize = 13; h.Font = Enum.Font.GothamBold
+        h.TextXAlignment = Enum.TextXAlignment.Left; h.Parent = scroll
 
-        local sub = Instance.new("TextLabel")
-        sub.Size = UDim2.new(1, 0, 0, 20)
-        sub.BackgroundTransparency = 1
-        sub.Text = "Nhập 'rbxassetid://ID' hoặc link SoundCloud vào thanh địa chỉ để phát."
-        sub.TextColor3 = Color3.fromRGB(160, 160, 175)
-        sub.TextSize = 11
-        sub.Font = Enum.Font.GothamMedium
-        sub.TextXAlignment = Enum.TextXAlignment.Left
-        sub.Parent = contentScroll
-
-        local grid = Instance.new("Frame")
-        grid.Size = UDim2.new(1, 0, 0, 320)
-        grid.BackgroundTransparency = 1
-        grid.Parent = contentScroll
+        local s = Instance.new("TextLabel")
+        s.Size = UDim2.new(1, 0, 0, 16); s.BackgroundTransparency = 1
+        s.Text = "Dán link m.soundcloud.com hoặc rbxassetid://ID vào thanh địa chỉ."
+        s.TextColor3 = Color3.fromRGB(150, 150, 165); s.TextSize = 10
+        s.Font = Enum.Font.GothamMedium
+        s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = scroll
 
         for i, bm in ipairs(state.bookmarks) do
-            local card = Instance.new("TextButton")
-            card.Size = UDim2.new(0, 140, 0, 140)
-            card.Position = UDim2.new(0, ((i-1) % 3) * 150, 0, math.floor((i-1)/3) * 150)
-            card.BackgroundColor3 = Color3.fromRGB(48, 48, 55)
-            card.Text = ""
-            card.AutoButtonColor = true
-            card.Parent = grid
-            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 8); c.Parent = card
+            local item = Instance.new("TextButton")
+            item.Size = UDim2.new(1, 0, 0, 34)
+            item.BackgroundColor3 = Color3.fromRGB(46, 46, 54)
+            item.Text = ""; item.AutoButtonColor = true
+            item.Parent = scroll
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = item
 
-            local cover = Instance.new("Frame")
-            cover.Size = UDim2.new(1, -16, 0, 80)
-            cover.Position = UDim2.new(0, 8, 0, 8)
-            cover.BackgroundColor3 = Color3.fromRGB(120, 55, 190)
-            cover.BorderSizePixel = 0
-            cover.Parent = card
-            local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 6); cc.Parent = cover
+            local ic = Instance.new("TextLabel")
+            ic.Size = UDim2.new(0, 24, 1, 0); ic.Position = UDim2.new(0, 6, 0, 0)
+            ic.BackgroundTransparency = 1; ic.Text = "🎵"
+            ic.TextColor3 = Color3.fromRGB(120, 55, 190); ic.TextSize = 14
+            ic.Parent = item
 
-            local coverIcon = Instance.new("TextLabel")
-            coverIcon.Size = UDim2.fromScale(1, 1)
-            coverIcon.BackgroundTransparency = 1
-            coverIcon.Text = "🎵"
-            coverIcon.TextColor3 = Color3.new(1, 1, 1)
-            coverIcon.TextSize = 36
-            coverIcon.Parent = cover
+            local nl = Instance.new("TextLabel")
+            nl.Size = UDim2.new(1, -36, 1, 0); nl.Position = UDim2.new(0, 30, 0, 0)
+            nl.BackgroundTransparency = 1
+            nl.Text = bm.name .. "  •  ID " .. bm.id
+            nl.TextColor3 = Color3.fromRGB(220, 220, 230)
+            nl.TextSize = 11; nl.Font = Enum.Font.GothamMedium
+            nl.TextXAlignment = Enum.TextXAlignment.Left
+            nl.TextTruncate = Enum.TextTruncate.AtEnd
+            nl.Parent = item
 
-            local nameL = Instance.new("TextLabel")
-            nameL.Size = UDim2.new(1, -16, 0, 18)
-            nameL.Position = UDim2.new(0, 8, 1, -38)
-            nameL.BackgroundTransparency = 1
-            nameL.Text = bm.name
-            nameL.TextColor3 = Color3.fromRGB(230, 230, 240)
-            nameL.TextSize = 12
-            nameL.Font = Enum.Font.GothamBold
-            nameL.TextXAlignment = Enum.TextXAlignment.Left
-            nameL.TextTruncate = Enum.TextTruncate.AtEnd
-            nameL.Parent = card
-
-            local artistL = Instance.new("TextLabel")
-            artistL.Size = UDim2.new(1, -16, 0, 14)
-            artistL.Position = UDim2.new(0, 8, 1, -20)
-            artistL.BackgroundTransparency = 1
-            artistL.Text = bm.artist
-            artistL.TextColor3 = Color3.fromRGB(160, 160, 175)
-            artistL.TextSize = 10
-            artistL.Font = Enum.Font.GothamMedium
-            artistL.TextXAlignment = Enum.TextXAlignment.Left
-            artistL.TextTruncate = Enum.TextTruncate.AtEnd
-            artistL.Parent = card
-
-            card.Activated:Connect(function()
+            item.Activated:Connect(function()
                 state.tracks = state.bookmarks
                 playIndex(i)
-                state.currentPage = "playing"
+                state.page = "playing"
                 if refreshPage then refreshPage() end
             end)
         end
 
-    elseif state.currentPage == "search" then
-        local header = Instance.new("TextLabel")
-        header.Size = UDim2.new(1, 0, 0, 26)
-        header.BackgroundTransparency = 1
-        header.Text = "🔍 Kết quả: \"" .. state.searchQuery .. "\"  (" .. #state.tracks .. ")"
-        header.TextColor3 = Color3.fromRGB(200, 140, 255)
-        header.TextSize = 14
-        header.Font = Enum.Font.GothamBold
-        header.TextXAlignment = Enum.TextXAlignment.Left
-        header.Parent = contentScroll
+    -- SEARCH
+    elseif state.page == "search" then
+        local h = Instance.new("TextLabel")
+        h.Size = UDim2.new(1, 0, 0, 20); h.BackgroundTransparency = 1
+        h.Text = "🔍 \"" .. state.query .. "\" — " .. #state.tracks .. " kết quả"
+        h.TextColor3 = Color3.fromRGB(200, 140, 255)
+        h.TextSize = 12; h.Font = Enum.Font.GothamBold
+        h.TextXAlignment = Enum.TextXAlignment.Left; h.Parent = scroll
 
         if #state.tracks == 0 then
-            local empty = Instance.new("TextLabel")
-            empty.Size = UDim2.new(1, 0, 0, 60)
-            empty.BackgroundTransparency = 1
-            empty.Text = "Không tìm thấy kết quả.\nThử nhập 'rbxassetid://ID' hoặc từ khoá khác."
-            empty.TextColor3 = Color3.fromRGB(160, 160, 175)
-            empty.TextSize = 12
-            empty.Font = Enum.Font.GothamMedium
-            empty.Parent = contentScroll
+            local e = Instance.new("TextLabel")
+            e.Size = UDim2.new(1, 0, 0, 40); e.BackgroundTransparency = 1
+            e.Text = "Không có kết quả. Thử dán rbxassetid://ID."
+            e.TextColor3 = Color3.fromRGB(150, 150, 165)
+            e.TextSize = 11; e.Font = Enum.Font.GothamMedium; e.Parent = scroll
         else
             for i, t in ipairs(state.tracks) do
                 local item = Instance.new("TextButton")
-                item.Size = UDim2.new(1, 0, 0, 44)
-                item.BackgroundColor3 = Color3.fromRGB(48, 48, 55)
-                item.Text = ""
-                item.AutoButtonColor = true
-                item.Parent = contentScroll
-                local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 6); c.Parent = item
+                item.Size = UDim2.new(1, 0, 0, 32)
+                item.BackgroundColor3 = Color3.fromRGB(46, 46, 54)
+                item.Text = ""; item.AutoButtonColor = true
+                item.Parent = scroll
+                local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = item
 
                 local num = Instance.new("TextLabel")
-                num.Size = UDim2.new(0, 30, 1, 0)
-                num.Position = UDim2.new(0, 6, 0, 0)
-                num.BackgroundTransparency = 1
-                num.Text = tostring(i)
-                num.TextColor3 = Color3.fromRGB(160, 160, 175)
-                num.TextSize = 12
-                num.Font = Enum.Font.GothamMedium
-                num.Parent = item
+                num.Size = UDim2.new(0, 22, 1, 0); num.Position = UDim2.new(0, 4, 0, 0)
+                num.BackgroundTransparency = 1; num.Text = tostring(i)
+                num.TextColor3 = Color3.fromRGB(150, 150, 165); num.TextSize = 10
+                num.Font = Enum.Font.GothamMedium; num.Parent = item
 
-                local icon = Instance.new("TextLabel")
-                icon.Size = UDim2.new(0, 30, 1, 0)
-                icon.Position = UDim2.new(0, 36, 0, 0)
-                icon.BackgroundTransparency = 1
-                icon.Text = "🎵"
-                icon.TextColor3 = Color3.fromRGB(120, 55, 190)
-                icon.TextSize = 16
-                icon.Parent = item
-
-                local nL = Instance.new("TextLabel")
-                nL.Size = UDim2.new(1, -80, 1, 0)
-                nL.Position = UDim2.new(0, 70, 0, 0)
-                nL.BackgroundTransparency = 1
-                nL.Text = t.name .. "  •  " .. (t.artist or "Roblox")
-                nL.TextColor3 = Color3.fromRGB(230, 230, 240)
-                nL.TextSize = 12
-                nL.Font = Enum.Font.GothamMedium
-                nL.TextXAlignment = Enum.TextXAlignment.Left
-                nL.TextTruncate = Enum.TextTruncate.AtEnd
-                nL.Parent = item
+                local nl = Instance.new("TextLabel")
+                nl.Size = UDim2.new(1, -30, 1, 0); nl.Position = UDim2.new(0, 26, 0, 0)
+                nl.BackgroundTransparency = 1
+                nl.Text = t.name
+                nl.TextColor3 = Color3.fromRGB(220, 220, 230)
+                nl.TextSize = 11; nl.Font = Enum.Font.GothamMedium
+                nl.TextXAlignment = Enum.TextXAlignment.Left
+                nl.TextTruncate = Enum.TextTruncate.AtEnd
+                nl.Parent = item
 
                 item.Activated:Connect(function()
                     playIndex(i)
-                    state.currentPage = "playing"
+                    state.page = "playing"
                     if refreshPage then refreshPage() end
                 end)
             end
         end
 
-    elseif state.currentPage == "playing" then
+    -- SOUNDCLOUD PANEL
+    elseif state.page == "sc" then
+        local h = Instance.new("TextLabel")
+        h.Size = UDim2.new(1, 0, 0, 20); h.BackgroundTransparency = 1
+        h.Text = "☁️  SoundCloud Mobile Links"
+        h.TextColor3 = Color3.fromRGB(255, 100, 60)
+        h.TextSize = 12; h.Font = Enum.Font.GothamBold
+        h.TextXAlignment = Enum.TextXAlignment.Left; h.Parent = scroll
+
+        local s = Instance.new("TextLabel")
+        s.Size = UDim2.new(1, 0, 0, 24); s.BackgroundTransparency = 1
+        s.Text = "Roblox không phát SoundCloud trực tiếp. Dán link mobile → nó sẽ search tên bài trong kho nhạc Roblox."
+        s.TextColor3 = Color3.fromRGB(150, 150, 165); s.TextSize = 9
+        s.Font = Enum.Font.GothamMedium; s.TextWrapped = true
+        s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = scroll
+
+        -- Input riêng cho link SoundCloud
+        local inpFrame = Instance.new("Frame")
+        inpFrame.Size = UDim2.new(1, 0, 0, 30)
+        inpFrame.BackgroundColor3 = Color3.fromRGB(42, 42, 50)
+        inpFrame.BorderSizePixel = 0; inpFrame.Parent = scroll
+        local ifc = Instance.new("UICorner"); ifc.CornerRadius = UDim.new(0, 5); ifc.Parent = inpFrame
+
+        local scBox = Instance.new("TextBox")
+        scBox.Size = UDim2.new(1, -70, 1, 0)
+        scBox.Position = UDim2.new(0, 4, 0, 0)
+        scBox.BackgroundTransparency = 1
+        scBox.Text = ""
+        scBox.PlaceholderText = "https://m.soundcloud.com/artist/track-name"
+        scBox.PlaceholderColor3 = Color3.fromRGB(120, 120, 135)
+        scBox.TextColor3 = Color3.fromRGB(230, 230, 240)
+        scBox.TextSize = 10; scBox.Font = Enum.Font.GothamMedium
+        scBox.ClearTextOnFocus = false; scBox.Parent = inpFrame
+
+        local scGo = Instance.new("TextButton")
+        scGo.Size = UDim2.new(0, 56, 0, 24); scGo.Position = UDim2.new(1, -60, 0.5, -12)
+        scGo.BackgroundColor3 = Color3.fromRGB(255, 100, 60)
+        scGo.Text = "Phát"; scGo.TextColor3 = Color3.new(1,1,1)
+        scGo.TextSize = 10; scGo.Font = Enum.Font.GothamBold
+        scGo.Parent = inpFrame
+        local sgc = Instance.new("UICorner"); sgc.CornerRadius = UDim.new(0, 5); sgc.Parent = scGo
+
+        scGo.Activated:Connect(function()
+            local q = parseSC(scBox.Text)
+            if q then
+                table.insert(state.scLinks, scBox.Text)
+                urlBox.Text = "sc://" .. q
+                searchTracks(q)
+            end
+        end)
+
+        -- Danh sách link đã lưu
+        local lh = Instance.new("TextLabel")
+        lh.Size = UDim2.new(1, 0, 0, 18); lh.BackgroundTransparency = 1
+        lh.Text = "Link đã lưu:"
+        lh.TextColor3 = Color3.fromRGB(180, 180, 195)
+        lh.TextSize = 10; lh.Font = Enum.Font.GothamBold
+        lh.TextXAlignment = Enum.TextXAlignment.Left; lh.Parent = scroll
+
+        for i, link in ipairs(state.scLinks) do
+            local item = Instance.new("TextButton")
+            item.Size = UDim2.new(1, 0, 0, 32)
+            item.BackgroundColor3 = Color3.fromRGB(46, 46, 54)
+            item.Text = ""; item.AutoButtonColor = true
+            item.Parent = scroll
+            local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0, 5); c.Parent = item
+
+            local ic = Instance.new("TextLabel")
+            ic.Size = UDim2.new(0, 22, 1, 0); ic.Position = UDim2.new(0, 4, 0, 0)
+            ic.BackgroundTransparency = 1; ic.Text = "☁️"
+            ic.TextColor3 = Color3.fromRGB(255, 100, 60); ic.TextSize = 12
+            ic.Parent = item
+
+            local nl = Instance.new("TextLabel")
+            nl.Size = UDim2.new(1, -80, 1, 0); nl.Position = UDim2.new(0, 26, 0, 0)
+            nl.BackgroundTransparency = 1
+            nl.Text = link
+            nl.TextColor3 = Color3.fromRGB(220, 220, 230)
+            nl.TextSize = 10; nl.Font = Enum.Font.GothamMedium
+            nl.TextXAlignment = Enum.TextXAlignment.Left
+            nl.TextTruncate = Enum.TextTruncate.AtEnd
+            nl.Parent = item
+
+            local del = Instance.new("TextButton")
+            del.Size = UDim2.new(0, 22, 0, 22); del.Position = UDim2.new(1, -28, 0.5, -11)
+            del.BackgroundColor3 = Color3.fromRGB(60, 30, 30)
+            del.Text = "×"; del.TextColor3 = Color3.fromRGB(255, 160, 160)
+            del.TextSize = 14; del.Font = Enum.Font.GothamBold
+            del.Parent = item
+            local dc = Instance.new("UICorner"); dc.CornerRadius = UDim.new(1, 0); dc.Parent = del
+            del.Activated:Connect(function()
+                table.remove(state.scLinks, i)
+                if refreshPage then refreshPage() end
+            end)
+
+            item.Activated:Connect(function()
+                local q = parseSC(link)
+                if q then
+                    urlBox.Text = "sc://" .. q
+                    searchTracks(q)
+                end
+            end)
+        end
+
+    -- PLAYING
+    elseif state.page == "playing" then
         if state.currentIndex > 0 and state.tracks[state.currentIndex] then
             local t = state.tracks[state.currentIndex]
             local cover = Instance.new("Frame")
-            cover.Size = UDim2.new(0, 200, 0, 200)
-            cover.Position = UDim2.new(0.5, -100, 0, 20)
+            cover.Size = UDim2.new(0, 120, 0, 120)
+            cover.Position = UDim2.new(0.5, -60, 0, 6)
             cover.BackgroundColor3 = Color3.fromRGB(120, 55, 190)
-            cover.BorderSizePixel = 0
-            cover.Parent = contentScroll
-            local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 12); cc.Parent = cover
+            cover.BorderSizePixel = 0; cover.Parent = scroll
+            local cc = Instance.new("UICorner"); cc.CornerRadius = UDim.new(0, 10); cc.Parent = cover
 
-            local coverIcon = Instance.new("TextLabel")
-            coverIcon.Size = UDim2.fromScale(1, 1)
-            coverIcon.BackgroundTransparency = 1
-            coverIcon.Text = "🎵"
-            coverIcon.TextColor3 = Color3.new(1, 1, 1)
-            coverIcon.TextSize = 60
-            coverIcon.Parent = cover
+            local ci = Instance.new("TextLabel")
+            ci.Size = UDim2.fromScale(1, 1); ci.BackgroundTransparency = 1
+            ci.Text = "🎵"; ci.TextColor3 = Color3.new(1,1,1); ci.TextSize = 48
+            ci.Parent = cover
 
-            local title = Instance.new("TextLabel")
-            title.Size = UDim2.new(1, 0, 0, 30)
-            title.Position = UDim2.new(0, 0, 0, 240)
-            title.BackgroundTransparency = 1
-            title.Text = t.name
-            title.TextColor3 = Color3.fromRGB(255, 255, 255)
-            title.TextSize = 18
-            title.Font = Enum.Font.GothamBold
-            title.Parent = contentScroll
+            local tl = Instance.new("TextLabel")
+            tl.Size = UDim2.new(1, 0, 0, 22); tl.BackgroundTransparency = 1
+            tl.Text = t.name; tl.TextColor3 = Color3.new(1,1,1)
+            tl.TextSize = 14; tl.Font = Enum.Font.GothamBold
+            tl.TextWrapped = true; tl.Parent = scroll
 
-            local artist = Instance.new("TextLabel")
-            artist.Size = UDim2.new(1, 0, 0, 20)
-            artist.Position = UDim2.new(0, 0, 0, 270)
-            artist.BackgroundTransparency = 1
-            artist.Text = t.artist or "Unknown"
-            artist.TextColor3 = Color3.fromRGB(180, 180, 200)
-            artist.TextSize = 13
-            artist.Font = Enum.Font.GothamMedium
-            artist.Parent = contentScroll
-
-            local status = Instance.new("TextLabel")
-            status.Size = UDim2.new(1, 0, 0, 20)
-            status.Position = UDim2.new(0, 0, 0, 300)
-            status.BackgroundTransparency = 1
-            status.Text = state.isPlaying and "▶ Đang phát..." or "⏸ Tạm dừng"
-            status.TextColor3 = Color3.fromRGB(120, 255, 120)
-            status.TextSize = 12
-            status.Font = Enum.Font.GothamMedium
-            status.Parent = contentScroll
-        else
-            local empty = Instance.new("TextLabel")
-            empty.Size = UDim2.new(1, 0, 0, 40)
-            empty.BackgroundTransparency = 1
-            empty.Text = "Chưa chọn bài nào.\nVào Trang chủ hoặc Tìm kiếm để chọn nhạc."
-            empty.TextColor3 = Color3.fromRGB(160, 160, 175)
-            empty.TextSize = 12
-            empty.Font = Enum.Font.GothamMedium
-            empty.Parent = contentScroll
+            local st = Instance.new("TextLabel")
+            st.Size = UDim2.new(1, 0, 0, 18); st.BackgroundTransparency = 1
+            st.Text = state.isPlaying and "▶ Đang phát..." or "⏸ Tạm dừng"
+            st.TextColor3 = Color3.fromRGB(120, 255, 120)
+            st.TextSize = 11; st.Font = Enum.Font.GothamMedium
+            st.Parent = scroll
         end
     end
 end
@@ -839,31 +703,26 @@ end
 --========= UPDATE TIME =========
 RunService.Heartbeat:Connect(function()
     if audio.TimeLength > 0 and not seeking then
-        local p = audio.TimePosition / audio.TimeLength
-        seekFill.Size = UDim2.new(p, 0, 1, 0)
-        curTime.Text = fmtTime(audio.TimePosition)
-        durTime.Text = fmtTime(audio.TimeLength)
+        seekFill.Size = UDim2.new(audio.TimePosition / audio.TimeLength, 0, 1, 0)
+        curT.Text = fmtTime(audio.TimePosition)
+        durT.Text = fmtTime(audio.TimeLength)
     end
 end)
 
 --========= KEYBOARD =========
 UIS.InputBegan:Connect(function(input, gpe)
     if gpe then return end
-    if input.KeyCode == Enum.KeyCode.Space then
-        togglePlay()
-    elseif input.KeyCode == Enum.KeyCode.RightArrow then
-        nextTrack()
-    elseif input.KeyCode == Enum.KeyCode.LeftArrow then
-        prevTrack()
-    end
+    if input.KeyCode == Enum.KeyCode.Space then togglePlay()
+    elseif input.KeyCode == Enum.KeyCode.RightArrow then nextTrack()
+    elseif input.KeyCode == Enum.KeyCode.LeftArrow then prevTrack() end
 end)
 
 --========= INIT =========
 refreshPage()
-updatePlayerBar()
+updateBar()
 
 player.AncestryChanged:Connect(function(_, parent)
     if not parent then pcall(function() gui:Destroy() end) end
 end)
 
-print("DUCIOS BROWSER loaded.")
+print("DUCIOS BROWSER v3 loaded.")
