@@ -1,13 +1,14 @@
 --================================================
--- DUCIOS MUSIC v4 — Beautiful UI + Minimize/Close
+-- DUCIOS MENU — LIÊN QUÂN EDITION
+-- Gold trim, sparkle particles, 5 tabs
 --================================================
 
-local Players      = game:GetService("Players")
-local UIS          = game:GetService("UserInputService")
-local SoundService = game:GetService("SoundService")
-local HttpService  = game:GetService("HttpService")
-local TweenService = game:GetService("TweenService")
-local RunService   = game:GetService("RunService")
+local Players     = game:GetService("Players")
+local UIS         = game:GetService("UserInputService")
+local Lighting    = game:GetService("Lighting")
+local RunService  = game:GetService("RunService")
+local TweenService= game:GetService("TweenService")
+local Stats       = game:GetService("Stats")
 
 local player = Players.LocalPlayer
 local pg     = player:WaitForChild("PlayerGui")
@@ -19,77 +20,66 @@ for _ = 1, 5 do
     task.wait(0.05)
 end
 
---========= COLOR PALETTE =========
+--========= PALETTE (Liên Quân gold/navy) =========
 local C = {
-    bg          = Color3.fromRGB(18, 16, 26),
-    bgDeep      = Color3.fromRGB(12, 10, 18),
-    panel       = Color3.fromRGB(26, 23, 38),
-    panelLight  = Color3.fromRGB(36, 32, 52),
-    panelHover  = Color3.fromRGB(48, 42, 68),
-    accent      = Color3.fromRGB(155, 95, 255),
-    accentLight = Color3.fromRGB(190, 140, 255),
-    accentDark  = Color3.fromRGB(95, 55, 170),
-    text        = Color3.fromRGB(235, 232, 245),
-    textDim     = Color3.fromRGB(150, 145, 170),
-    textMuted   = Color3.fromRGB(110, 105, 130),
-    success     = Color3.fromRGB(120, 255, 160),
-    danger      = Color3.fromRGB(255, 100, 120),
-    sc          = Color3.fromRGB(255, 105, 65),
+    bg          = Color3.fromRGB(10, 14, 28),
+    bgDeep      = Color3.fromRGB(6, 9, 20),
+    panel       = Color3.fromRGB(18, 22, 42),
+    panelLight  = Color3.fromRGB(30, 36, 62),
+    panelHover  = Color3.fromRGB(44, 52, 88),
+    gold        = Color3.fromRGB(240, 195, 90),
+    goldLight   = Color3.fromRGB(255, 225, 140),
+    goldDark    = Color3.fromRGB(180, 130, 40),
+    cyan        = Color3.fromRGB(80, 200, 255),
+    cyanDark    = Color3.fromRGB(40, 130, 200),
+    purple      = Color3.fromRGB(150, 100, 255),
+    red         = Color3.fromRGB(255, 80, 100),
+    green       = Color3.fromRGB(100, 255, 140),
+    text        = Color3.fromRGB(240, 235, 220),
+    textDim     = Color3.fromRGB(160, 155, 175),
+    textMuted   = Color3.fromRGB(105, 100, 130),
     white       = Color3.fromRGB(255, 255, 255),
 }
 
 --========= STATE =========
 local state = {
-    tracks = {}, currentIndex = 0, isPlaying = false, volume = 0.5,
-    page = "home", query = "",
-    searchHistory = {},
-    minimized = false,
-    scLinks = {
-        "https://m.soundcloud.com/artist/chill-lofi",
-        "https://m.soundcloud.com/artist/deep-house",
-    },
-    bookmarks = {
-        { id = "1837879083", name = "Chill Vibes" },
-        { id = "1837879789", name = "Lo-fi Study" },
-        { id = "1837475963", name = "Deep House"  },
-        { id = "1837628490", name = "Trap Nation" },
-    },
-    suggestions = { "lofi", "chill", "house", "trap", "edm", "remix", "piano", "jazz", "hip hop", "pop" },
+    fps          = 0,
+    ping         = 0,
+    page         = "perf",
+    espEnabled   = false,
+    espDist      = 500,
+    espColor     = Color3.fromRGB(240, 195, 90),
+    autoAfk      = false,
+    noFx         = false,
+    noLighting   = false,
+    lowQuality   = false,
+    menuOpen     = true,
 }
 
-local audio = Instance.new("Sound")
-audio.Volume = state.volume
-audio.Parent = SoundService
-
 --========= HELPERS =========
-local fmtTime = function(s)
-    s = math.floor(s or 0)
-    return string.format("%d:%02d", math.floor(s/60), s % 60)
+local function tween(o, t, p, s, d)
+    local tw = TweenService:Create(o, TweenInfo.new(t, s or Enum.EasingStyle.Quad, d or Enum.EasingDirection.Out), p)
+    tw:Play()
+    return tw
 end
 
-local function tween(obj, time, props, style)
-    local t = TweenService:Create(obj, TweenInfo.new(time, style or Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
-    t:Play()
-    return t
-end
-
-local function addCorner(p, r)
+local function corner(p, r)
     local c = Instance.new("UICorner")
     c.CornerRadius = UDim.new(0, r or 8)
     c.Parent = p
     return c
 end
 
-local function addStroke(p, color, thick, trans)
+local function stroke(p, color, thick, trans)
     local s = Instance.new("UIStroke")
-    s.Color = color or C.accent
+    s.Color = color
     s.Thickness = thick or 1
     s.Transparency = trans or 0.5
     s.Parent = p
     return s
 end
 
-local function addGradient(p, c1, c2, rot, trans)
+local function gradient(p, c1, c2, rot, trans)
     local g = Instance.new("UIGradient")
     g.Color = ColorSequence.new(c1, c2)
     g.Rotation = rot or 0
@@ -98,102 +88,11 @@ local function addGradient(p, c1, c2, rot, trans)
     return g
 end
 
-local refreshPage, updateBar, doSearch, setMinimized
-
-local function playIndex(i)
-    local t = state.tracks[i]
-    if not t then return end
-    state.currentIndex = i
-    audio:Stop()
-    audio.SoundId = "rbxassetid://" .. tostring(t.id)
-    audio.Looped = false
-    audio:Play()
-    state.isPlaying = true
-    if refreshPage then refreshPage() end
-    if updateBar   then updateBar()   end
-end
-
-local function playDirect(id, name)
-    state.tracks = { { id = tostring(id), name = name or ("Track " .. id) } }
-    playIndex(1)
-    state.page = "playing"
-    if refreshPage then refreshPage() end
-end
-
-local function togglePlay()
-    if audio.SoundId == "" then return end
-    if audio.IsPlaying then audio:Pause(); state.isPlaying = false
-    else audio:Resume(); state.isPlaying = true end
-    if updateBar then updateBar() end
-    if state.page == "playing" and refreshPage then refreshPage() end
-end
-
-local function nextTrack()
-    if #state.tracks == 0 then return end
-    local i = state.currentIndex + 1
-    if i > #state.tracks then audio:Stop(); state.isPlaying = false
-    else playIndex(i) end
-    if updateBar then updateBar() end
-end
-
-local function prevTrack()
-    if #state.tracks == 0 then return end
-    local i = state.currentIndex - 1
-    if i < 1 then i = #state.tracks end
-    playIndex(i)
-end
-
-audio.Ended:Connect(nextTrack)
-
-doSearch = function(query)
-    query = query:gsub("^%s+", ""):gsub("%s+$", "")
-    if query == "" then return end
-    state.query = query
-    state.tracks = {}
-    for i, h in ipairs(state.searchHistory) do
-        if h == query then table.remove(state.searchHistory, i); break end
-    end
-    table.insert(state.searchHistory, 1, query)
-    if #state.searchHistory > 5 then table.remove(state.searchHistory) end
-
-    local ok, raw = pcall(function()
-        return game:HttpGet(
-            "https://apis.roblox.com/toolbox-service/v1/marketplace/3?limit=30&keyword="
-            .. HttpService:UrlEncode(query))
-    end)
-    if ok and raw then
-        local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
-        if ok2 and type(data) == "table" then
-            for _, it in ipairs(data.data or {}) do
-                local id = (it.asset and it.asset.id) or it.id or it.assetId
-                local nm = it.name or it.Name or "Track"
-                if id then table.insert(state.tracks, { id = tostring(id), name = nm }) end
-            end
-        end
-    end
-    if #state.tracks == 0 then
-        for _, b in ipairs(state.bookmarks) do
-            if b.name:lower():find(query:lower(), 1, true) then table.insert(state.tracks, b) end
-        end
-    end
-    state.page = "search"
-    if refreshPage then refreshPage() end
-end
-
-local function parseSC(url)
-    url = url:gsub("^%s+", ""):gsub("%s+$", "")
-    if not url:lower():find("soundcloud%.com") then return nil end
-    local slug = url:match("soundcloud%.com/[^/]+/([^/?#]+)")
-    if not slug then return nil end
-    return slug:gsub("%-", " "):gsub("_", " ")
-end
-
---========= GUI ROOT =========
-local W, H = 440, 420
-local PILL = 56
+--========= ROOT =========
+local W, H = 500, 420
 
 local gui = Instance.new("ScreenGui")
-gui.Name           = "DUCIOS_MUSIC_V4"
+gui.Name           = "DUCIOS_LIENQUAN"
 gui.ResetOnSpawn   = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 gui.DisplayOrder   = 2147483647
@@ -210,948 +109,831 @@ win.Active           = true
 win.Draggable        = true
 win.ClipsDescendants = true
 win.Parent           = gui
-addCorner(win, 14)
-addStroke(win, C.accent, 1.5, 0.55)
-addGradient(win, C.bg, C.bgDeep, 90)
+corner(win, 14)
+stroke(win, C.gold, 2, 0.3)
+gradient(win, C.bg, C.bgDeep, 90)
+
+--========= SPARKLE PARTICLES (bay lơ lửng trong menu) =========
+local sparkleLayer = Instance.new("Frame")
+sparkleLayer.Size = UDim2.fromScale(1, 1)
+sparkleLayer.BackgroundTransparency = 1
+sparkleLayer.ZIndex = 1
+sparkleLayer.ClipsDescendants = true
+sparkleLayer.Parent = win
+
+local function makeSparkle()
+    local s = Instance.new("Frame")
+    s.Size = UDim2.new(0, 3, 0, 3)
+    s.BackgroundColor3 = C.goldLight
+    s.BorderSizePixel = 0
+    s.AnchorPoint = Vector2.new(0.5, 0.5)
+    s.Position = UDim2.new(math.random(), 0, math.random(), 0)
+    s.ZIndex = 1
+    s.Parent = sparkleLayer
+    corner(s, 2)
+    stroke(s, C.goldLight, 1, 0.2)
+
+    local tw1 = tween(s, 1.2, { BackgroundTransparency = 0.7, Size = UDim2.new(0, 5, 0, 5) })
+    task.delay(1.2, function()
+        if s.Parent then
+            tween(s, 1.2, { BackgroundTransparency = 0, Size = UDim2.new(0, 2, 0, 2) })
+            task.wait(1.2)
+            if s.Parent then
+                tween(s, 2 + math.random()*2, {
+                    Position = UDim2.new(math.random(), 0, -0.05, 0),
+                }).Completed:Connect(function() s:Destroy() end)
+            end
+        end
+    end)
+end
+
+task.spawn(function()
+    while gui.Parent do
+        for _ = 1, 4 do makeSparkle() end
+        task.wait(0.25)
+    end
+end)
 
 --========= TITLE BAR =========
 local titleBar = Instance.new("Frame")
-titleBar.Size = UDim2.new(1, 0, 0, 34)
+titleBar.Size = UDim2.new(1, 0, 0, 44)
 titleBar.BackgroundColor3 = C.panel
 titleBar.BorderSizePixel = 0
 titleBar.Parent = win
-addCorner(titleBar, 14)
+corner(titleBar, 14)
 local tbFix = Instance.new("Frame")
-tbFix.Size = UDim2.new(1, 0, 0, 12); tbFix.Position = UDim2.new(0, 0, 1, -12)
-tbFix.BackgroundColor3 = C.panel; tbFix.BorderSizePixel = 0; tbFix.Parent = titleBar
-addGradient(tbFix, C.panel, C.panel, 90)
+tbFix.Size = UDim2.new(1, 0, 0, 14)
+tbFix.Position = UDim2.new(0, 0, 1, -14)
+tbFix.BackgroundColor3 = C.panel
+tbFix.BorderSizePixel = 0
+tbFix.Parent = titleBar
+gradient(tbFix, C.panel, C.panel, 90)
 
--- Logo dots
-local logoDots = Instance.new("Frame")
-logoDots.Size = UDim2.new(0, 28, 0, 28)
-logoDots.Position = UDim2.new(0, 8, 0.5, -14)
-logoDots.BackgroundTransparency = 1
-logoDots.Parent = titleBar
+-- Ornate logo (diamond + glow)
+local logoWrap = Instance.new("Frame")
+logoWrap.Size = UDim2.new(0, 34, 0, 34)
+logoWrap.Position = UDim2.new(0, 10, 0.5, -17)
+logoWrap.BackgroundTransparency = 1
+logoWrap.Parent = titleBar
 
-for i = 1, 3 do
-    local d = Instance.new("Frame")
-    d.Size = UDim2.new(0, 7, 0, 7)
-    d.Position = UDim2.new(0, (i-1)*8, 0.5, -3.5 + math.sin(i*2)*3)
-    d.BackgroundColor3 = C.accent
-    d.BorderSizePixel = 0
-    d.Parent = logoDots
-    addCorner(d, 4)
-    addStroke(d, C.accentLight, 1, 0.7)
-end
+local logo = Instance.new("Frame")
+logo.Size = UDim2.new(0, 24, 0, 24)
+logo.Position = UDim2.new(0.5, -12, 0.5, -12)
+logo.BackgroundColor3 = C.gold
+logo.BorderSizePixel = 0
+logo.Rotation = 45
+logo.Parent = logoWrap
+corner(logo, 4)
+gradient(logo, C.goldLight, C.goldDark, 135)
+stroke(logo, C.goldLight, 1.5, 0.2)
 
-local tabLbl = Instance.new("TextLabel")
-tabLbl.Size = UDim2.new(1, -220, 1, 0)
-tabLbl.Position = UDim2.new(0, 44, 0, 0)
-tabLbl.BackgroundTransparency = 1
-tabLbl.Text = "DUCIOS Music"
-tabLbl.TextColor3 = C.text
-tabLbl.TextSize = 12
-tabLbl.Font = Enum.Font.GothamBold
-tabLbl.TextXAlignment = Enum.TextXAlignment.Left
-tabLbl.Parent = titleBar
+local logoInner = Instance.new("Frame")
+logoInner.Size = UDim2.new(0, 10, 0, 10)
+logoInner.Position = UDim2.new(0.5, -5, 0.5, -5)
+logoInner.BackgroundColor3 = C.bg
+logoInner.BorderSizePixel = 0
+logoInner.Rotation = 45
+logoInner.Parent = logo
+corner(logoInner, 2)
 
-local verLbl = Instance.new("TextLabel")
-verLbl.Size = UDim2.new(0, 40, 1, 0)
-verLbl.Position = UDim2.new(1, -170, 0, 0)
-verLbl.BackgroundTransparency = 1
-verLbl.Text = "v4.0"
-verLbl.TextColor3 = C.textMuted
-verLbl.TextSize = 9
-verLbl.Font = Enum.Font.GothamMedium
-verLbl.Parent = titleBar
+-- Title text
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(1, -240, 0, 20)
+titleLbl.Position = UDim2.new(0, 52, 0, 6)
+titleLbl.BackgroundTransparency = 1
+titleLbl.Text = "DUCIOS"
+titleLbl.TextColor3 = C.gold
+titleLbl.TextSize = 14
+titleLbl.Font = Enum.Font.GothamBold
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.Parent = titleBar
 
--- Window controls
+local subLbl = Instance.new("TextLabel")
+subLbl.Size = UDim2.new(1, -240, 0, 14)
+subLbl.Position = UDim2.new(0, 52, 0, 24)
+subLbl.BackgroundTransparency = 1
+subLbl.Text = "LIÊN QUÂN EDITION"
+subLbl.TextColor3 = C.textDim
+subLbl.TextSize = 9
+subLbl.Font = Enum.Font.GothamMedium
+subLbl.TextXAlignment = Enum.TextXAlignment.Left
+subLbl.Parent = titleBar
+
+-- Window buttons
 local function mkWinBtn(icon, xOff, hoverColor, cb)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, 24, 0, 24)
-    b.Position = UDim2.new(1, xOff, 0.5, -12)
+    b.Size = UDim2.new(0, 28, 0, 28)
+    b.Position = UDim2.new(1, xOff, 0.5, -14)
     b.BackgroundColor3 = C.panelLight
     b.Text = icon
     b.TextColor3 = C.textDim
-    b.TextSize = 13
+    b.TextSize = 14
     b.Font = Enum.Font.GothamBold
     b.AutoButtonColor = false
     b.Parent = titleBar
-    addCorner(b, 6)
-    b.MouseEnter:Connect(function()
-        tween(b, 0.15, { BackgroundColor3 = hoverColor, TextColor3 = C.white })
-    end)
-    b.MouseLeave:Connect(function()
-        tween(b, 0.15, { BackgroundColor3 = C.panelLight, TextColor3 = C.textDim })
-    end)
+    corner(b, 8)
+    b.MouseEnter:Connect(function() tween(b, 0.15, { BackgroundColor3 = hoverColor, TextColor3 = C.white }) end)
+    b.MouseLeave:Connect(function() tween(b, 0.15, { BackgroundColor3 = C.panelLight, TextColor3 = C.textDim }) end)
     b.Activated:Connect(function() if cb then cb() end end)
     return b
 end
 
-mkWinBtn("▬", -85, C.accentDark, function() setMinimized(true) end)
-mkWinBtn("✕", -54, C.danger, function() gui:Destroy() end)
-
---========= ADDRESS BAR =========
-local addr = Instance.new("Frame")
-addr.Size = UDim2.new(1, 0, 0, 32)
-addr.Position = UDim2.new(0, 0, 0, 34)
-addr.BackgroundColor3 = C.bgDeep
-addr.BorderSizePixel = 0
-addr.Parent = win
-
-local urlBox = Instance.new("TextBox")
-urlBox.Size = UDim2.new(1, -16, 0, 24)
-urlBox.Position = UDim2.new(0, 8, 0.5, -12)
-urlBox.BackgroundColor3 = C.panel
-urlBox.Text = ""
-urlBox.PlaceholderText = "🔗  Dán rbxassetid://ID hoặc link soundcloud"
-urlBox.TextColor3 = C.text
-urlBox.PlaceholderColor3 = C.textMuted
-urlBox.TextSize = 10
-urlBox.Font = Enum.Font.GothamMedium
-urlBox.ClearTextOnFocus = false
-urlBox.Parent = addr
-addCorner(urlBox, 12)
-addStroke(urlBox, C.accent, 1, 0.8)
-
-urlBox.Focused:Connect(function()
-    tween(urlBox, 0.15, { BackgroundColor3 = C.panelLight })
+mkWinBtn("▬", -70, C.panelHover, function()
+    win.Visible = false
 end)
-urlBox.FocusLost:Connect(function(enter)
-    tween(urlBox, 0.15, { BackgroundColor3 = C.panel })
-    if not enter then return end
-    local u = urlBox.Text:gsub("^%s+", ""):gsub("%s+$", "")
-    if u == "" then return end
-    local id = u:match("rbxassetid://(%d+)") or u:match("^(%d+)$")
-    if id then playDirect(id); urlBox.Text = ""; return end
-    if u:lower():find("soundcloud%.com") then
-        local q = parseSC(u)
-        if q then urlBox.Text = ""; doSearch(q) end
-        return
+mkWinBtn("✕", -38, C.red, function() gui:Destroy() end)
+
+--========= TABS (horizontal, icon + label) =========
+local tabBar = Instance.new("Frame")
+tabBar.Size = UDim2.new(1, 0, 0, 40)
+tabBar.Position = UDim2.new(0, 0, 0, 44)
+tabBar.BackgroundColor3 = C.bgDeep
+tabBar.BorderSizePixel = 0
+tabBar.Parent = win
+
+local tabRow = Instance.new("Frame")
+tabRow.Size = UDim2.new(1, -20, 1, 0)
+tabRow.Position = UDim2.new(0, 10, 0, 0)
+tabRow.BackgroundTransparency = 1
+tabRow.Parent = tabBar
+
+local tabLayout = Instance.new("UIListLayout")
+tabLayout.FillDirection = Enum.FillDirection.Horizontal
+tabLayout.Padding = UDim.new(0, 6)
+tabLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+tabLayout.Parent = tabRow
+
+local pages, tabs = {}, {}
+
+local function createTab(icon, text, key)
+    local tabBtn = Instance.new("TextButton")
+    tabBtn.Size = UDim2.new(0, 92, 0, 30)
+    tabBtn.BackgroundColor3 = C.panel
+    tabBtn.Text = ""
+    tabBtn.AutoButtonColor = false
+    tabBtn.Parent = tabRow
+    corner(tabBtn, 8)
+    stroke(tabBtn, C.gold, 1, 0.85)
+
+    local ic = Instance.new("TextLabel")
+    ic.Size = UDim2.new(0, 22, 1, 0)
+    ic.Position = UDim2.new(0, 6, 0, 0)
+    ic.BackgroundTransparency = 1
+    ic.Text = icon
+    ic.TextSize = 14
+    ic.Parent = tabBtn
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -30, 1, 0)
+    lbl.Position = UDim2.new(0, 26, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = text
+    lbl.TextColor3 = C.textDim
+    lbl.TextSize = 10
+    lbl.Font = Enum.Font.GothamBold
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Parent = tabBtn
+
+    tabBtn.MouseEnter:Connect(function()
+        if state.page ~= key then
+            tween(tabBtn, 0.12, { BackgroundColor3 = C.panelHover })
+        end
+    end)
+    tabBtn.MouseLeave:Connect(function()
+        if state.page ~= key then
+            tween(tabBtn, 0.12, { BackgroundColor3 = C.panel })
+        end
+    end)
+
+    tabs[key] = { btn = tabBtn, icon = ic, lbl = lbl }
+
+    local page = Instance.new("ScrollingFrame")
+    page.Size = UDim2.new(1, -20, 1, -12)
+    page.Position = UDim2.new(0, 10, 0, 6)
+    page.BackgroundTransparency = 1
+    page.BorderSizePixel = 0
+    page.ScrollBarThickness = 3
+    page.ScrollBarImageColor3 = C.gold
+    page.CanvasSize = UDim2.new(0, 0, 0, 0)
+    page.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    page.Visible = false
+    page.Parent = pagesContent
+
+    local pl = Instance.new("UIListLayout")
+    pl.Padding = UDim.new(0, 6)
+    pl.SortOrder = Enum.SortOrder.LayoutOrder
+    pl.Parent = page
+
+    pages[key] = page
+
+    tabBtn.Activated:Connect(function()
+        state.page = key
+        switchPage(key)
+    end)
+end
+
+--========= CONTENT AREA =========
+local pagesContent = Instance.new("Frame")
+pagesContent.Size = UDim2.new(1, 0, 1, -44 - 40 - 32)
+pagesContent.Position = UDim2.new(0, 0, 0, 44 + 40)
+pagesContent.BackgroundColor3 = C.bg
+pagesContent.BorderSizePixel = 0
+pagesContent.Parent = win
+
+local function switchPage(key)
+    for k, p in pairs(pages) do p.Visible = (k == key) end
+    for k, t in pairs(tabs) do
+        if k == key then
+            tween(t.btn, 0.15, { BackgroundColor3 = C.gold })
+            tween(t.lbl, 0.15, { TextColor3 = C.bgDeep })
+            tween(t.icon, 0.15, { TextColor3 = C.bgDeep })
+        else
+            tween(t.btn, 0.15, { BackgroundColor3 = C.panel })
+            tween(t.lbl, 0.15, { TextColor3 = C.textDim })
+            tween(t.icon, 0.15, { TextColor3 = C.textDim })
+        end
     end
-    urlBox.Text = ""; doSearch(u)
-end)
+    -- Fade in page content
+    local pg2 = pages[key]
+    if pg2 then
+        pg2.GroupTransparency = 1
+        tween(pg2, 0.2, { GroupTransparency = 0 })
+    end
+end
 
---========= SIDE TABS (icons only, compact) =========
-local sideRow = Instance.new("Frame")
-sideRow.Size = UDim2.new(1, 0, 0, 32)
-sideRow.Position = UDim2.new(0, 0, 0, 66)
-sideRow.BackgroundColor3 = C.bgDeep
-sideRow.BorderSizePixel = 0
-sideRow.Parent = win
+--========= FOOTER =========
+local footer = Instance.new("Frame")
+footer.Size = UDim2.new(1, 0, 0, 32)
+footer.Position = UDim2.new(0, 0, 1, -32)
+footer.BackgroundColor3 = C.bgDeep
+footer.BorderSizePixel = 0
+footer.Parent = win
 
-local sideTabs = {}
-local function mkSideTab(icon, x, key, cb)
+local fpsLbl = Instance.new("TextLabel")
+fpsLbl.Size = UDim2.new(0, 120, 1, 0)
+fpsLbl.Position = UDim2.new(0, 12, 0, 0)
+fpsLbl.BackgroundTransparency = 1
+fpsLbl.Text = "● FPS --"
+fpsLbl.TextColor3 = C.green
+fpsLbl.TextSize = 10
+fpsLbl.Font = Enum.Font.GothamBold
+fpsLbl.TextXAlignment = Enum.TextXAlignment.Left
+fpsLbl.Parent = footer
+
+local pingLbl = Instance.new("TextLabel")
+pingLbl.Size = UDim2.new(0, 120, 1, 0)
+pingLbl.Position = UDim2.new(0, 140, 0, 0)
+pingLbl.BackgroundTransparency = 1
+pingLbl.Text = "● PING --"
+pingLbl.TextColor3 = C.cyan
+pingLbl.TextSize = 10
+pingLbl.Font = Enum.Font.GothamBold
+pingLbl.TextXAlignment = Enum.TextXAlignment.Left
+pingLbl.Parent = footer
+
+local hintLbl = Instance.new("TextLabel")
+hintLbl.Size = UDim2.new(0, 180, 1, 0)
+hintLbl.Position = UDim2.new(1, -190, 0, 0)
+hintLbl.BackgroundTransparency = 1
+hintLbl.Text = "RightShift ẩn · Esc hiện"
+hintLbl.TextColor3 = C.textMuted
+hintLbl.TextSize = 9
+hintLbl.Font = Enum.Font.GothamMedium
+hintLbl.TextXAlignment = Enum.TextXAlignment.Right
+hintLbl.Parent = footer
+
+--========= UI COMPONENTS =========
+local function mkSection(parent, text, order)
+    local f = Instance.new("Frame")
+    f.Size = UDim2.new(1, 0, 0, 24)
+    f.BackgroundTransparency = 1
+    f.LayoutOrder = order
+    f.Parent = parent
+
+    local dot = Instance.new("Frame")
+    dot.Size = UDim2.new(0, 6, 0, 6)
+    dot.Position = UDim2.new(0, 4, 0.5, -3)
+    dot.BackgroundColor3 = C.gold
+    dot.BorderSizePixel = 0
+    dot.Parent = f
+    corner(dot, 3)
+    stroke(dot, C.goldLight, 1, 0.3)
+
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -20, 1, 0)
+    l.Position = UDim2.new(0, 18, 0, 0)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = C.goldLight
+    l.TextSize = 11
+    l.Font = Enum.Font.GothamBold
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = f
+end
+
+local function mkToggle(parent, text, default, cb, order)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 34)
+    row.BackgroundColor3 = C.panel
+    row.BorderSizePixel = 0
+    row.LayoutOrder = order
+    row.Parent = parent
+    corner(row, 8)
+    stroke(row, C.gold, 1, 0.85)
+
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -70, 1, 0)
+    l.Position = UDim2.new(0, 14, 0, 0)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = C.text
+    l.TextSize = 11
+    l.Font = Enum.Font.GothamMedium
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = row
+
+    local tg = Instance.new("TextButton")
+    tg.Size = UDim2.new(0, 46, 0, 22)
+    tg.Position = UDim2.new(1, -56, 0.5, -11)
+    tg.BackgroundColor3 = default and C.gold or C.panelLight
+    tg.Text = ""
+    tg.AutoButtonColor = false
+    tg.Parent = row
+    corner(tg, 11)
+    stroke(tg, C.gold, 1, 0.5)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 18, 0, 18)
+    knob.Position = default and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9)
+    knob.BackgroundColor3 = C.white
+    knob.BorderSizePixel = 0
+    knob.Parent = tg
+    corner(knob, 9)
+
+    local on = default
+    tg.Activated:Connect(function()
+        on = not on
+        tween(tg, 0.15, { BackgroundColor3 = on and C.gold or C.panelLight })
+        tween(knob, 0.15, { Position = on and UDim2.new(1, -20, 0.5, -9) or UDim2.new(0, 2, 0.5, -9) })
+        if cb then cb(on) end
+    end)
+end
+
+local function mkSlider(parent, text, min, max, default, cb, order)
+    local row = Instance.new("Frame")
+    row.Size = UDim2.new(1, 0, 0, 50)
+    row.BackgroundColor3 = C.panel
+    row.BorderSizePixel = 0
+    row.LayoutOrder = order
+    row.Parent = parent
+    corner(row, 8)
+    stroke(row, C.gold, 1, 0.85)
+
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -70, 0, 20)
+    l.Position = UDim2.new(0, 14, 0, 4)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = C.text
+    l.TextSize = 11
+    l.Font = Enum.Font.GothamMedium
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = row
+
+    local valL = Instance.new("TextLabel")
+    valL.Size = UDim2.new(0, 54, 0, 20)
+    valL.Position = UDim2.new(1, -68, 0, 4)
+    valL.BackgroundTransparency = 1
+    valL.Text = tostring(default)
+    valL.TextColor3 = C.gold
+    valL.TextSize = 11
+    valL.Font = Enum.Font.GothamBold
+    valL.TextXAlignment = Enum.TextXAlignment.Right
+    valL.Parent = row
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, -28, 0, 6)
+    bar.Position = UDim2.new(0, 14, 1, -16)
+    bar.BackgroundColor3 = C.panelLight
+    bar.BorderSizePixel = 0
+    bar.Parent = row
+    corner(bar, 3)
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
+    fill.BackgroundColor3 = C.gold
+    fill.BorderSizePixel = 0
+    fill.Parent = bar
+    corner(fill, 3)
+    gradient(fill, C.goldLight, C.goldDark, 0)
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.fromScale(1, 1)
+    btn.BackgroundTransparency = 1
+    btn.Text = ""
+    btn.Parent = bar
+
+    local dragging = false
+    local function setX(x)
+        local a = bar.AbsolutePosition.X
+        local w = bar.AbsoluteSize.X
+        if w <= 0 then return end
+        local p = math.clamp((x - a) / w, 0, 1)
+        local v = math.floor(min + (max - min) * p)
+        fill.Size = UDim2.new(p, 0, 1, 0)
+        valL.Text = tostring(v)
+        if cb then cb(v) end
+    end
+    btn.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            setX(i.Position.X)
+        end
+    end)
+    UIS.InputChanged:Connect(function(i)
+        if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+            setX(i.Position.X)
+        end
+    end)
+    UIS.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+end
+
+local function mkButton(parent, text, cb, order, primary)
     local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, 100, 0, 24)
-    b.Position = UDim2.new(0, x, 0.5, -12)
+    b.Size = UDim2.new(1, 0, 0, 34)
+    b.BackgroundColor3 = primary and C.gold or C.panel
+    b.Text = text
+    b.TextColor3 = primary and C.bgDeep or C.text
+    b.TextSize = 11
+    b.Font = Enum.Font.GothamBold
+    b.AutoButtonColor = false
+    b.LayoutOrder = order
+    b.Parent = parent
+    corner(b, 8)
+    stroke(b, primary and C.goldLight or C.gold, 1, 0.5)
+    if primary then gradient(b, C.goldLight, C.gold, 0) end
+
+    b.MouseEnter:Connect(function()
+        tween(b, 0.12, { BackgroundColor3 = primary and C.goldLight or C.panelHover })
+    end)
+    b.MouseLeave:Connect(function()
+        tween(b, 0.12, { BackgroundColor3 = primary and C.gold or C.panel })
+    end)
+    b.Activated:Connect(function() if cb then cb() end end)
+end
+
+--========= CREATE TABS =========
+createTab("⚡", "Boost",   "perf")
+createTab("👁", "ESP",     "esp")
+createTab("🤖", "Auto",    "auto")
+createTab("⚙", "Config",  "cfg")
+createTab("ℹ", "Info",    "info")
+
+--========= TAB: PERF =========
+local ord = 1
+local pPerf = pages.perf
+
+mkSection(pPerf, "TỐI ƯU HIỆU SUẤT", ord); ord = ord + 1
+
+mkToggle(pPerf, "Tắt ParticleEmitter (toàn map)", false, function(on)
+    state.noFx = on
+    task.spawn(function()
+        for _, d in ipairs(workspace:GetDescendants()) do
+            if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") or d:IsA("Smoke") or d:IsA("Fire") then
+                pcall(function() d.Enabled = not on end)
+            end
+        end
+    end)
+end, ord); ord = ord + 1
+
+mkToggle(pPerf, "Tắt hiệu ứng Lighting", false, function(on)
+    state.noLighting = on
+    for _, c in ipairs(Lighting:GetChildren()) do
+        if c:IsA("PostEffect") then c.Enabled = not on end
+    end
+end, ord); ord = ord + 1
+
+mkToggle(pPerf, "Chất lượng thấp (Quality 1)", false, function(on)
+    state.lowQuality = on
+    pcall(function() settings().Rendering.QualityLevel = on and 1 or 7 end)
+end, ord); ord = ord + 1
+
+mkButton(pPerf, "🔥  Clear toàn bộ effects ngay", function()
+    for _, d in ipairs(workspace:GetDescendants()) do
+        if d:IsA("ParticleEmitter") or d:IsA("Trail") or d:IsA("Beam") then
+            pcall(function() d.Enabled = false end)
+        end
+    end
+end, ord); ord = ord + 1
+
+--========= TAB: ESP =========
+ord = 1
+local pEsp = pages.esp
+
+mkSection(pEsp, "ESP NGƯỜI CHƠI", ord); ord = ord + 1
+
+mkToggle(pEsp, "Bật ESP (Highlight)", false, function(on)
+    state.espEnabled = on
+    if not on then
+        for _, pl in ipairs(Players:GetPlayers()) do
+            if pl.Character and pl.Character:FindFirstChild("DUCIOS_ESP") then
+                pl.Character.DUCIOS_ESP:Destroy()
+            end
+        end
+    end
+end, ord); ord = ord + 1
+
+mkSlider(pEsp, "Tầm ESP (studs)", 50, 2000, 500, function(v) state.espDist = v end, ord); ord = ord + 1
+
+mkSection(pEsp, "MÀU ESP", ord); ord = ord + 1
+
+local colorRow = Instance.new("Frame")
+colorRow.Size = UDim2.new(1, 0, 0, 32)
+colorRow.BackgroundTransparency = 1
+colorRow.LayoutOrder = ord; ord = ord + 1
+colorRow.Parent = pEsp
+local cl = Instance.new("UIListLayout")
+cl.FillDirection = Enum.FillDirection.Horizontal
+cl.Padding = UDim.new(0, 6)
+cl.Parent = colorRow
+
+for _, col in ipairs({
+    { name = "Vàng",  color = Color3.fromRGB(240, 195, 90) },
+    { name = "Cyan",  color = Color3.fromRGB(80, 200, 255) },
+    { name = "Đỏ",    color = Color3.fromRGB(255, 80, 100) },
+    { name = "Xanh",  color = Color3.fromRGB(100, 255, 140) },
+    { name = "Tím",   color = Color3.fromRGB(150, 100, 255) },
+}) do
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 84, 0, 28)
     b.BackgroundColor3 = C.panel
-    b.Text = icon
-    b.TextColor3 = C.textDim
-    b.TextSize = 13
+    b.Text = col.name
+    b.TextColor3 = col.color
+    b.TextSize = 10
     b.Font = Enum.Font.GothamBold
     b.AutoButtonColor = false
-    b.Parent = sideRow
-    addCorner(b, 6)
-    b.MouseEnter:Connect(function()
-        if sideTabs[key] and sideTabs[key].BackgroundColor3 ~= C.accent then
-            tween(b, 0.12, { BackgroundColor3 = C.panelHover })
+    b.Parent = colorRow
+    corner(b, 6)
+    stroke(b, col.color, 1.5, 0.4)
+    b.MouseEnter:Connect(function() tween(b, 0.1, { BackgroundColor3 = C.panelHover }) end)
+    b.MouseLeave:Connect(function() tween(b, 0.1, { BackgroundColor3 = C.panel }) end)
+    b.Activated:Connect(function() state.espColor = col.color end)
+end
+
+--========= TAB: AUTO =========
+ord = 1
+local pAuto = pages.auto
+
+mkSection(pAuto, "CHỐNG TREO", ord); ord = ord + 1
+
+mkToggle(pAuto, "Anti-AFK (chống bị kick idle)", false, function(on)
+    state.autoAfk = on
+end, ord); ord = ord + 1
+
+mkSection(pAuto, "AUTO FARM (SKELETON)", ord); ord = ord + 1
+
+local warn = Instance.new("Frame")
+warn.Size = UDim2.new(1, 0, 0, 70)
+warn.BackgroundColor3 = Color3.fromRGB(30, 20, 35)
+warn.BorderSizePixel = 0
+warn.LayoutOrder = ord; ord = ord + 1
+warn.Parent = pAuto
+corner(warn, 8)
+stroke(warn, C.red, 1, 0.5)
+
+local wl = Instance.new("TextLabel")
+wl.Size = UDim2.new(1, -20, 1, 0)
+wl.Position = UDim2.new(0, 10, 0, 0)
+wl.BackgroundTransparency = 1
+wl.Text = "⚠ Auto Farm chưa hoạt động.\nBlox Fruits đổi tên remote mỗi update — bạn cần tự dò\ntrong executor rồi điền vào script."
+wl.TextColor3 = Color3.fromRGB(255, 180, 180)
+wl.TextSize = 10
+wl.Font = Enum.Font.GothamMedium
+wl.TextWrapped = true
+wl.TextXAlignment = Enum.TextXAlignment.Left
+wl.TextYAlignment = Enum.TextYAlignment.Center
+wl.Parent = warn
+
+mkButton(pAuto, "📋  Copy hướng dẫn dò remote", function()
+    if setclipboard then
+        setclipboard([[
+-- Dán vào executor, chạy khi đang trong game:
+for _, d in ipairs(game:GetService("ReplicatedStorage"):GetDescendants()) do
+    if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
+        print(d:GetFullName())
+    end
+end
+        ]])
+        if notify then notify("Đã copy hướng dẫn vào clipboard") end
+    end
+end, ord); ord = ord + 1
+
+--========= TAB: CONFIG ==========
+ord = 1
+local pCfg = pages.cfg
+
+mkSection(pCfg, "GIAO DIỆN", ord); ord = ord + 1
+
+mkSlider(pCfg, "Độ trong suốt menu (%)", 0, 100, 0, function(v)
+    win.BackgroundTransparency = v / 100 * 0.7
+end, ord); ord = ord + 1
+
+mkButton(pCfg, "↺  Reset vị trí menu về giữa", function()
+    tween(win, 0.3, { Position = UDim2.new(0.5, -W/2, 0.5, -H/2) })
+end, ord); ord = ord + 1
+
+mkSection(pCfg, "PHÍM TẮT", ord); ord = ord + 1
+
+local keysInfo = Instance.new("Frame")
+keysInfo.Size = UDim2.new(1, 0, 0, 50)
+keysInfo.BackgroundColor3 = C.panel
+keysInfo.BorderSizePixel = 0
+keysInfo.LayoutOrder = ord; ord = ord + 1
+keysInfo.Parent = pCfg
+corner(keysInfo, 8)
+stroke(keysInfo, C.gold, 1, 0.85)
+
+local k1 = Instance.new("TextLabel")
+k1.Size = UDim2.new(1, -20, 0, 20)
+k1.Position = UDim2.new(0, 12, 0, 6)
+k1.BackgroundTransparency = 1
+k1.Text = "• RightShift — Ẩn / hiện menu"
+k1.TextColor3 = C.text
+k1.TextSize = 10
+k1.Font = Enum.Font.GothamMedium
+k1.TextXAlignment = Enum.TextXAlignment.Left
+k1.Parent = keysInfo
+
+local k2 = Instance.new("TextLabel")
+k2.Size = UDim2.new(1, -20, 0, 20)
+k2.Position = UDim2.new(0, 12, 0, 24)
+k2.BackgroundTransparency = 1
+k2.Text = "• Kéo thanh tiêu đề để di chuyển menu"
+k2.TextColor3 = C.text
+k2.TextSize = 10
+k2.Font = Enum.Font.GothamMedium
+k2.TextXAlignment = Enum.TextXAlignment.Left
+k2.Parent = keysInfo
+
+--========= TAB: INFO ==========
+ord = 1
+local pInfo = pages.info
+
+mkSection(pInfo, "THÔNG TIN HỆ THỐNG", ord); ord = ord + 1
+
+local infoFrame = Instance.new("Frame")
+infoFrame.Size = UDim2.new(1, 0, 0, 110)
+infoFrame.BackgroundColor3 = C.panel
+infoFrame.BorderSizePixel = 0
+infoFrame.LayoutOrder = ord; ord = ord + 1
+infoFrame.Parent = pInfo
+corner(infoFrame, 8)
+stroke(infoFrame, C.gold, 1, 0.85)
+
+local function mkInfoRow(y, text, color)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, -24, 0, 20)
+    l.Position = UDim2.new(0, 12, 0, y)
+    l.BackgroundTransparency = 1
+    l.Text = text
+    l.TextColor3 = color or C.text
+    l.TextSize = 11
+    l.Font = Enum.Font.GothamMedium
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.Parent = infoFrame
+    return l
+end
+
+local fpsInfo = mkInfoRow(10, "FPS: --", C.green)
+local pingInfo = mkInfoRow(32, "Ping: -- ms", C.cyan)
+local playerInfo = mkInfoRow(54, "Player: " .. player.Name, C.gold)
+local playersInfo = mkInfoRow(76, "Server: -- người", C.text)
+
+mkSection(pInfo, "VỀ DUCIOS", ord); ord = ord + 1
+
+local about = Instance.new("TextLabel")
+about.Size = UDim2.new(1, 0, 0, 80)
+about.BackgroundTransparency = 1
+about.Text = "DUCIOS LIÊN QUÂN EDITION v1.0\n\nUI: Gold theme + sparkle animation\nTabs: Boost · ESP · Auto · Config · Info"
+about.TextColor3 = C.textDim
+about.TextSize = 10
+about.Font = Enum.Font.GothamMedium
+about.TextWrapped = true
+about.TextXAlignment = Enum.TextXAlignment.Left
+about.LayoutOrder = ord; ord = ord + 1
+about.Parent = pInfo
+
+--========= FPS + PING LOOP =========
+local frameTimes = {}
+RunService.RenderStepped:Connect(function(dt)
+    table.insert(frameTimes, dt)
+    if #frameTimes > 60 then table.remove(frameTimes, 1) end
+    local sum = 0
+    for _, t in ipairs(frameTimes) do sum = sum + t end
+    state.fps = math.floor(#frameTimes / sum)
+    fpsLbl.Text = "● FPS " .. state.fps
+    fpsInfo.Text = "FPS: " .. state.fps
+
+    -- Ping (update every ~1s using Stats)
+    pcall(function()
+        local ping = Stats.Network.ServerStatsItem["Data Ping"]:GetValue()
+        if ping then
+            state.ping = math.floor(ping)
+            pingLbl.Text = "● PING " .. state.ping .. "ms"
+            pingInfo.Text = "Ping: " .. state.ping .. " ms"
         end
     end)
-    b.MouseLeave:Connect(function()
-        if sideTabs[key] and sideTabs[key].BackgroundColor3 ~= C.accent then
-            tween(b, 0.12, { BackgroundColor3 = C.panel })
-        end
-    end)
-    b.Activated:Connect(function() if cb then cb() end end)
-    sideTabs[key] = b
-end
 
-local function highlightTab(key)
-    for k, b in pairs(sideTabs) do
-        tween(b, 0.15, { BackgroundColor3 = C.panel, TextColor3 = C.textDim })
-    end
-    if sideTabs[key] then
-        tween(sideTabs[key], 0.15, { BackgroundColor3 = C.accent, TextColor3 = C.white })
-    end
-end
-
-mkSideTab("🏠", 8, "home", function() state.page = "home"; if refreshPage then refreshPage() end end)
-mkSideTab("🔍", 112, "search", function() state.page = "search"; if refreshPage then refreshPage() end end)
-mkSideTab("☁️", 216, "sc", function() state.page = "sc"; if refreshPage then refreshPage() end end)
-mkSideTab("🎵", 320, "playing", function()
-    if state.currentIndex > 0 then state.page = "playing"; if refreshPage then refreshPage() end end
+    playersInfo.Text = "Server: " .. #Players:GetPlayers() .. " người"
 end)
 
---========= CONTENT =========
-local content = Instance.new("Frame")
-content.Size = UDim2.new(1, 0, 1, -98 - 68)
-content.Position = UDim2.new(0, 0, 0, 98)
-content.BackgroundColor3 = C.bg
-content.BorderSizePixel = 0
-content.Parent = win
+--========= ESP LOOP =========
+RunService.Heartbeat:Connect(function()
+    if not state.espEnabled then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local myHrp = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if not myHrp then return end
+    local myPos = myHrp.Position
 
-local scroll = Instance.new("ScrollingFrame")
-scroll.Size = UDim2.new(1, -16, 1, -12)
-scroll.Position = UDim2.new(0, 8, 0, 6)
-scroll.BackgroundTransparency = 1
-scroll.BorderSizePixel = 0
-scroll.ScrollBarThickness = 3
-scroll.ScrollBarImageColor3 = C.accent
-scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-scroll.Parent = content
-
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 6)
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Parent = scroll
-
---========= PLAYER BAR =========
-local pbar = Instance.new("Frame")
-pbar.Size = UDim2.new(1, 0, 0, 68)
-pbar.Position = UDim2.new(0, 0, 1, -68)
-pbar.BackgroundColor3 = C.panel
-pbar.BorderSizePixel = 0
-pbar.Parent = win
-addCorner(pbar, 14)
-local pbFix = Instance.new("Frame")
-pbFix.Size = UDim2.new(1, 0, 0, 14); pbFix.Position = UDim2.new(0, 0, 0, 0)
-pbFix.BackgroundColor3 = C.panel; pbFix.BorderSizePixel = 0; pbFix.Parent = pbar
-
--- Now playing album art placeholder (small)
-local artBox = Instance.new("Frame")
-artBox.Size = UDim2.new(0, 44, 0, 44)
-artBox.Position = UDim2.new(0, 12, 0, 8)
-artBox.BackgroundColor3 = C.accent
-artBox.BorderSizePixel = 0
-artBox.Parent = pbar
-addCorner(artBox, 8)
-addGradient(artBox, C.accent, C.accentDark, 45)
-
-local artIcon = Instance.new("TextLabel")
-artIcon.Size = UDim2.fromScale(1, 1)
-artIcon.BackgroundTransparency = 1
-artIcon.Text = "🎵"
-artIcon.TextColor3 = C.white
-artIcon.TextSize = 22
-artIcon.Parent = artBox
-
-local nowName = Instance.new("TextLabel")
-nowName.Size = UDim2.new(0, 120, 0, 16)
-nowName.Position = UDim2.new(0, 64, 0, 10)
-nowName.BackgroundTransparency = 1
-nowName.Text = "Chưa phát gì"
-nowName.TextColor3 = C.text
-nowName.TextSize = 11
-nowName.Font = Enum.Font.GothamBold
-nowName.TextXAlignment = Enum.TextXAlignment.Left
-nowName.TextTruncate = Enum.TextTruncate.AtEnd
-nowName.Parent = pbar
-
-local nowArtist = Instance.new("TextLabel")
-nowArtist.Size = UDim2.new(0, 120, 0, 14)
-nowArtist.Position = UDim2.new(0, 64, 0, 26)
-nowArtist.BackgroundTransparency = 1
-nowArtist.Text = "DUCIOS"
-nowArtist.TextColor3 = C.textMuted
-nowArtist.TextSize = 9
-nowArtist.Font = Enum.Font.GothamMedium
-nowArtist.TextXAlignment = Enum.TextXAlignment.Left
-nowArtist.Parent = pbar
-
--- Controls
-local ctrls = Instance.new("Frame")
-ctrls.Size = UDim2.new(0, 120, 0, 36)
-ctrls.Position = UDim2.new(0, 188, 0, 6)
-ctrls.BackgroundTransparency = 1
-ctrls.Parent = pbar
-
-local function mkCtrl(icon, x, cb, sz, primary)
-    sz = sz or 28
-    local b = Instance.new("TextButton")
-    b.Size = UDim2.new(0, sz, 0, sz)
-    b.Position = UDim2.new(0, x, 0.5, -sz/2)
-    b.BackgroundColor3 = primary and C.accent or C.panelLight
-    b.Text = icon
-    b.TextColor3 = primary and C.white or C.textDim
-    b.TextSize = sz >= 34 and 14 or 12
-    b.Font = Enum.Font.GothamBold
-    b.AutoButtonColor = false
-    b.Parent = ctrls
-    addCorner(b, sz/2)
-    if primary then addStroke(b, C.accentLight, 1, 0.7) end
-    b.MouseEnter:Connect(function()
-        tween(b, 0.12, { BackgroundColor3 = primary and C.accentLight or C.panelHover })
-    end)
-    b.MouseLeave:Connect(function()
-        tween(b, 0.12, { BackgroundColor3 = primary and C.accent or C.panelLight })
-    end)
-    b.Activated:Connect(function() if cb then cb() end end)
-    return b
-end
-
-mkCtrl("⏮", 0, prevTrack, 26)
-local playBtn = mkCtrl("▶", 40, togglePlay, 36, true)
-mkCtrl("⏭", 88, nextTrack, 26)
-
--- Seek bar
-local seekBar = Instance.new("Frame")
-seekBar.Size = UDim2.new(1, -16, 0, 5)
-seekBar.Position = UDim2.new(0, 8, 0, 48)
-seekBar.BackgroundColor3 = C.panelLight
-seekBar.BorderSizePixel = 0
-seekBar.Parent = pbar
-addCorner(seekBar, 3)
-
-local seekFill = Instance.new("Frame")
-seekFill.Size = UDim2.new(0, 0, 1, 0)
-seekFill.BackgroundColor3 = C.accent
-seekFill.BorderSizePixel = 0
-seekFill.Parent = seekBar
-addCorner(seekFill, 3)
-addGradient(seekFill, C.accent, C.accentLight, 0)
-
-local curT = Instance.new("TextLabel")
-curT.Size = UDim2.new(0, 34, 0, 12)
-curT.Position = UDim2.new(0, 8, 1, -14)
-curT.BackgroundTransparency = 1
-curT.Text = "0:00"
-curT.TextColor3 = C.textMuted
-curT.TextSize = 9
-curT.Font = Enum.Font.GothamMedium
-curT.Parent = pbar
-
-local durT = Instance.new("TextLabel")
-durT.Size = UDim2.new(0, 34, 0, 12)
-durT.Position = UDim2.new(1, -42, 1, -14)
-durT.BackgroundTransparency = 1
-durT.Text = "0:00"
-durT.TextColor3 = C.textMuted
-durT.TextSize = 9
-durT.Font = Enum.Font.GothamMedium
-durT.TextXAlignment = Enum.TextXAlignment.Right
-durT.Parent = pbar
-
--- Volume pill
-local volPill = Instance.new("TextButton")
-volPill.Size = UDim2.new(0, 44, 0, 20)
-volPill.Position = UDim2.new(1, -54, 0, 8)
-volPill.BackgroundColor3 = C.panelLight
-volPill.Text = "50%"
-volPill.TextColor3 = C.accentLight
-volPill.TextSize = 10
-volPill.Font = Enum.Font.GothamBold
-volPill.AutoButtonColor = false
-volPill.Parent = pbar
-addCorner(volPill, 10)
-volPill.Activated:Connect(function()
-    local n = tonumber(volPill.Text:match("%d+"))
-    if n then
-        local nv = (n >= 100) and 0 or (n + 25)
-        audio.Volume = nv / 100
-        state.volume = audio.Volume
-        volPill.Text = nv .. "%"
-    end
-end)
-
-local seeking = false
-local function seekTo(x)
-    local a = seekBar.AbsolutePosition.X
-    local w = seekBar.AbsoluteSize.X
-    if w <= 0 then return end
-    local p = math.clamp((x - a)/w, 0, 1)
-    seekFill.Size = UDim2.new(p, 0, 1, 0)
-    if audio.TimeLength > 0 then audio.TimePosition = audio.TimeLength * p end
-end
-
-seekBar.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        seeking = true
-        seekTo(i.Position.X)
-    end
-end)
-UIS.InputChanged:Connect(function(i)
-    if seeking and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-        seekTo(i.Position.X)
-    end
-end)
-UIS.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        seeking = false
-    end
-end)
-
-updateBar = function()
-    if state.currentIndex > 0 and state.tracks[state.currentIndex] then
-        nowName.Text = state.tracks[state.currentIndex].name
-        nowArtist.Text = state.tracks[state.currentIndex].artist or "Roblox Audio"
-    end
-    playBtn.Text = state.isPlaying and "⏸" or "▶"
-end
-
---========= MINIMIZE PILL =========
-local pill = Instance.new("TextButton")
-pill.Size = UDim2.new(0, PILL, 0, PILL)
-pill.Position = UDim2.new(1, -PILL - 16, 1, -PILL - 16)
-pill.BackgroundColor3 = C.accent
-pill.Text = "🎵"
-pill.TextColor3 = C.white
-pill.TextSize = 24
-pill.Font = Enum.Font.GothamBold
-pill.AutoButtonColor = false
-pill.Visible = false
-pill.Active = true
-pill.Draggable = true
-pill.Parent = gui
-addCorner(pill, PILL/2)
-addStroke(pill, C.accentLight, 1.5, 0.4)
-addGradient(pill, C.accent, C.accentDark, 45)
-
-pill.MouseEnter:Connect(function()
-    tween(pill, 0.2, { Size = UDim2.new(0, PILL+6, 0, PILL+6) })
-end)
-pill.MouseLeave:Connect(function()
-    tween(pill, 0.2, { Size = UDim2.new(0, PILL, 0, PILL) })
-end)
-pill.Activated:Connect(function() setMinimized(false) end)
-
--- Mini pulse animation when playing
-task.spawn(function()
-    while gui.Parent do
-        task.wait(0.6)
-        if pill.Visible and state.isPlaying then
-            tween(pill, 0.3, { BackgroundColor3 = C.accentLight })
-            task.wait(0.3)
-            if pill.Parent then
-                tween(pill, 0.3, { BackgroundColor3 = C.accent })
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= player and pl.Character then
+            local char = pl.Character
+            local hrp = char:FindFirstChild("HumanoidRootPart")
+            if hrp then
+                local dist = (hrp.Position - myPos).Magnitude
+                local hl = char:FindFirstChild("DUCIOS_ESP")
+                if dist <= state.espDist then
+                    if not hl then
+                        hl = Instance.new("Highlight")
+                        hl.Name = "DUCIOS_ESP"
+                        hl.FillColor = state.espColor
+                        hl.OutlineColor = C.goldLight
+                        hl.FillTransparency = 0.55
+                        hl.OutlineTransparency = 0
+                        hl.Parent = char
+                    else
+                        hl.FillColor = state.espColor
+                    end
+                elseif hl then
+                    hl:Destroy()
+                end
             end
         end
     end
 end)
 
-setMinimized = function(m)
-    state.minimized = m
-    if m then
-        -- Hide main window, show pill
-        tween(win, 0.25, { Size = UDim2.new(0, 0, 0, 0) }).Completed:Connect(function()
-            if state.minimized then win.Visible = false end
-        end)
-        pill.Visible = true
-        pill.Size = UDim2.new(0, 0, 0, 0)
-        tween(pill, 0.25, { Size = UDim2.new(0, PILL, 0, PILL) })
-    else
-        pill.Visible = false
-        win.Visible = true
-        win.Size = UDim2.new(0, 0, 0, 0)
-        tween(win, 0.25, { Size = UDim2.new(0, W, 0, H) })
-    end
-end
-
---========= PAGE BUILDERS =========
-local function mkSection(text)
-    local l = Instance.new("TextLabel")
-    l.Size = UDim2.new(1, 0, 0, 18)
-    l.BackgroundTransparency = 1
-    l.Text = text
-    l.TextColor3 = C.accentLight
-    l.TextSize = 10
-    l.Font = Enum.Font.GothamBold
-    l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Parent = scroll
-    return l
-end
-
-local function buildHome()
-    mkSection("🎵  NHANH")
-
-    -- Quick chips
-    local chipRow = Instance.new("Frame")
-    chipRow.Size = UDim2.new(1, 0, 0, 26)
-    chipRow.BackgroundTransparency = 1
-    chipRow.Parent = scroll
-    local chipLayout = Instance.new("UIListLayout")
-    chipLayout.FillDirection = Enum.FillDirection.Horizontal
-    chipLayout.Padding = UDim.new(0, 5)
-    chipLayout.Parent = chipRow
-
-    for _, kw in ipairs({ "lofi", "chill", "house", "trap" }) do
-        local qb = Instance.new("TextButton")
-        qb.Size = UDim2.new(0, 68, 0, 24)
-        qb.BackgroundColor3 = C.accentDark
-        qb.Text = kw
-        qb.TextColor3 = C.text
-        qb.TextSize = 10
-        qb.Font = Enum.Font.GothamMedium
-        qb.AutoButtonColor = false
-        qb.Parent = chipRow
-        addCorner(qb, 12)
-        addStroke(qb, C.accent, 1, 0.6)
-        qb.MouseEnter:Connect(function() tween(qb, 0.12, { BackgroundColor3 = C.accent }) end)
-        qb.MouseLeave:Connect(function() tween(qb, 0.12, { BackgroundColor3 = C.accentDark }) end)
-        qb.Activated:Connect(function() doSearch(kw) end)
-    end
-
-    mkSection("📚  BOOKMARK")
-
-    for i, bm in ipairs(state.bookmarks) do
-        local item = Instance.new("TextButton")
-        item.Size = UDim2.new(1, 0, 0, 38)
-        item.BackgroundColor3 = C.panel
-        item.Text = ""
-        item.AutoButtonColor = false
-        item.Parent = scroll
-        addCorner(item, 8)
-        item.MouseEnter:Connect(function() tween(item, 0.12, { BackgroundColor3 = C.panelHover }) end)
-        item.MouseLeave:Connect(function() tween(item, 0.12, { BackgroundColor3 = C.panel }) end)
-
-        local iconBox = Instance.new("Frame")
-        iconBox.Size = UDim2.new(0, 28, 0, 28)
-        iconBox.Position = UDim2.new(0, 6, 0.5, -14)
-        iconBox.BackgroundColor3 = C.accent
-        iconBox.BorderSizePixel = 0
-        iconBox.Parent = item
-        addCorner(iconBox, 6)
-        addGradient(iconBox, C.accent, C.accentDark, 45)
-
-        local ic = Instance.new("TextLabel")
-        ic.Size = UDim2.fromScale(1, 1)
-        ic.BackgroundTransparency = 1
-        ic.Text = "🎵"
-        ic.TextSize = 13
-        ic.Parent = iconBox
-
-        local nl = Instance.new("TextLabel")
-        nl.Size = UDim2.new(1, -70, 1, 0)
-        nl.Position = UDim2.new(0, 42, 0, 0)
-        nl.BackgroundTransparency = 1
-        nl.Text = bm.name
-        nl.TextColor3 = C.text
-        nl.TextSize = 11
-        nl.Font = Enum.Font.GothamMedium
-        nl.TextXAlignment = Enum.TextXAlignment.Left
-        nl.TextTruncate = Enum.TextTruncate.AtEnd
-        nl.Parent = item
-
-        local playI = Instance.new("TextLabel")
-        playI.Size = UDim2.new(0, 26, 0, 26)
-        playI.Position = UDim2.new(1, -32, 0.5, -13)
-        playI.BackgroundColor3 = C.accentDark
-        playI.Text = "▶"
-        playI.TextColor3 = C.accentLight
-        playI.TextSize = 12
-        playI.Font = Enum.Font.GothamBold
-        playI.Parent = item
-        addCorner(playI, 13)
-
-        item.Activated:Connect(function()
-            state.tracks = state.bookmarks
-            playIndex(i)
-            state.page = "playing"
-            if refreshPage then refreshPage() end
-        end)
-    end
-end
-
-local function buildSearch()
-    -- Search bar
-    local sf = Instance.new("Frame")
-    sf.Size = UDim2.new(1, 0, 0, 34)
-    sf.BackgroundColor3 = C.panel
-    sf.BorderSizePixel = 0
-    sf.Parent = scroll
-    addCorner(sf, 17)
-    addStroke(sf, C.accent, 1.2, 0.6)
-
-    local si = Instance.new("TextLabel")
-    si.Size = UDim2.new(0, 26, 1, 0)
-    si.Position = UDim2.new(0, 8, 0, 0)
-    si.BackgroundTransparency = 1
-    si.Text = "🔍"
-    si.TextSize = 14
-    si.Parent = sf
-
-    local sb = Instance.new("TextBox")
-    sb.Size = UDim2.new(1, -120, 1, 0)
-    sb.Position = UDim2.new(0, 30, 0, 0)
-    sb.BackgroundTransparency = 1
-    sb.Text = state.query or ""
-    sb.PlaceholderText = "Nhập tên bài hát, thể loại..."
-    sb.PlaceholderColor3 = C.textMuted
-    sb.TextColor3 = C.text
-    sb.TextSize = 11
-    sb.Font = Enum.Font.GothamMedium
-    sb.ClearTextOnFocus = false
-    sb.Parent = sf
-
-    local sgo = Instance.new("TextButton")
-    sgo.Size = UDim2.new(0, 54, 0, 24)
-    sgo.Position = UDim2.new(1, -58, 0.5, -12)
-    sgo.BackgroundColor3 = C.accent
-    sgo.Text = "Tìm"
-    sgo.TextColor3 = C.white
-    sgo.TextSize = 10
-    sgo.Font = Enum.Font.GothamBold
-    sgo.AutoButtonColor = false
-    sgo.Parent = sf
-    addCorner(sgo, 12)
-    sgo.MouseEnter:Connect(function() tween(sgo, 0.12, { BackgroundColor3 = C.accentLight }) end)
-    sgo.MouseLeave:Connect(function() tween(sgo, 0.12, { BackgroundColor3 = C.accent }) end)
-    sgo.Activated:Connect(function() doSearch(sb.Text) end)
-    sb.FocusLost:Connect(function(e) if e then doSearch(sb.Text) end end)
-
-    -- History chips
-    if #state.searchHistory > 0 then
-        local hr = Instance.new("Frame")
-        hr.Size = UDim2.new(1, 0, 0, 22)
-        hr.BackgroundTransparency = 1
-        hr.Parent = scroll
-        local hl = Instance.new("UIListLayout")
-        hl.FillDirection = Enum.FillDirection.Horizontal
-        hl.Padding = UDim.new(0, 4)
-        hl.Parent = hr
-
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(0, 48, 1, 0)
-        lbl.BackgroundTransparency = 1
-        lbl.Text = "Gần đây:"
-        lbl.TextColor3 = C.textMuted
-        lbl.TextSize = 9
-        lbl.Font = Enum.Font.GothamMedium
-        lbl.Parent = hr
-
-        for _, h in ipairs(state.searchHistory) do
-            local hb = Instance.new("TextButton")
-            hb.Size = UDim2.new(0, math.max(50, #h * 7 + 16), 0, 20)
-            hb.BackgroundColor3 = C.accentDark
-            hb.Text = h
-            hb.TextColor3 = C.accentLight
-            hb.TextSize = 9
-            hb.Font = Enum.Font.GothamMedium
-            hb.AutoButtonColor = false
-            hb.Parent = hr
-            addCorner(hb, 10)
-            hb.MouseEnter:Connect(function() tween(hb, 0.1, { BackgroundColor3 = C.accent }) end)
-            hb.MouseLeave:Connect(function() tween(hb, 0.1, { BackgroundColor3 = C.accentDark }) end)
-            hb.Activated:Connect(function() doSearch(h) end)
+--========= ANTI-AFK LOOP ==========
+task.spawn(function()
+    while task.wait(0.5) do
+        if state.autoAfk then
+            pcall(function()
+                local vim = game:GetService("VirtualUser")
+                vim:CaptureController()
+                vim:ClickButton2(Vector2.new())
+            end)
         end
     end
+end)
 
-    if state.query == "" or state.query == nil then
-        mkSection("💡  GỢI Ý")
-        local sg = Instance.new("Frame")
-        sg.Size = UDim2.new(1, 0, 0, 90)
-        sg.BackgroundTransparency = 1
-        sg.Parent = scroll
-        local sgl = Instance.new("UIGridLayout")
-        sgl.CellSize = UDim2.new(0, 82, 0, 22)
-        sgl.CellPadding = UDim2.new(0, 5, 0, 5)
-        sgl.Parent = sg
-
-        for _, sg2 in ipairs(state.suggestions) do
-            local b = Instance.new("TextButton")
-            b.BackgroundColor3 = C.panel
-            b.Text = sg2
-            b.TextColor3 = C.textDim
-            b.TextSize = 10
-            b.Font = Enum.Font.GothamMedium
-            b.AutoButtonColor = false
-            b.Parent = sg
-            addCorner(b, 10)
-            b.MouseEnter:Connect(function() tween(b, 0.1, { BackgroundColor3 = C.accent, TextColor3 = C.white }) end)
-            b.MouseLeave:Connect(function() tween(b, 0.1, { BackgroundColor3 = C.panel, TextColor3 = C.textDim }) end)
-            b.Activated:Connect(function() doSearch(sg2) end)
+--========= SPARKLE GLOW ON GOLD ELEMENTS =========
+task.spawn(function()
+    while gui.Parent do
+        tween(logo, 1.5, { BackgroundColor3 = C.goldLight })
+        task.wait(1.5)
+        if logo.Parent then
+            tween(logo, 1.5, { BackgroundColor3 = C.gold })
         end
-        return
-    end
-
-    mkSection("📋  KẾT QUẢ \"" .. state.query .. "\"  (" .. #state.tracks .. ")")
-
-    if #state.tracks == 0 then
-        local e = Instance.new("TextLabel")
-        e.Size = UDim2.new(1, 0, 0, 40)
-        e.BackgroundTransparency = 1
-        e.Text = "Không tìm thấy. Thử từ khoá khác."
-        e.TextColor3 = C.textMuted
-        e.TextSize = 11
-        e.Font = Enum.Font.GothamMedium
-        e.Parent = scroll
-        return
-    end
-
-    for i, t in ipairs(state.tracks) do
-        local item = Instance.new("TextButton")
-        item.Size = UDim2.new(1, 0, 0, 34)
-        item.BackgroundColor3 = C.panel
-        item.Text = ""
-        item.AutoButtonColor = false
-        item.Parent = scroll
-        addCorner(item, 8)
-        item.MouseEnter:Connect(function() tween(item, 0.1, { BackgroundColor3 = C.panelHover }) end)
-        item.MouseLeave:Connect(function() tween(item, 0.1, { BackgroundColor3 = C.panel }) end)
-
-        local num = Instance.new("TextLabel")
-        num.Size = UDim2.new(0, 24, 1, 0)
-        num.Position = UDim2.new(0, 6, 0, 0)
-        num.BackgroundTransparency = 1
-        num.Text = tostring(i)
-        num.TextColor3 = C.textMuted
-        num.TextSize = 10
-        num.Font = Enum.Font.GothamBold
-        num.Parent = item
-
-        local nl = Instance.new("TextLabel")
-        nl.Size = UDim2.new(1, -56, 1, 0)
-        nl.Position = UDim2.new(0, 30, 0, 0)
-        nl.BackgroundTransparency = 1
-        nl.Text = t.name
-        nl.TextColor3 = C.text
-        nl.TextSize = 11
-        nl.Font = Enum.Font.GothamMedium
-        nl.TextXAlignment = Enum.TextXAlignment.Left
-        nl.TextTruncate = Enum.TextTruncate.AtEnd
-        nl.Parent = item
-
-        local pI = Instance.new("TextLabel")
-        pI.Size = UDim2.new(0, 24, 0, 24)
-        pI.Position = UDim2.new(1, -28, 0.5, -12)
-        pI.BackgroundColor3 = C.accentDark
-        pI.Text = "▶"
-        pI.TextColor3 = C.accentLight
-        pI.TextSize = 11
-        pI.Font = Enum.Font.GothamBold
-        pI.Parent = item
-        addCorner(pI, 12)
-
-        item.Activated:Connect(function()
-            playIndex(i)
-            state.page = "playing"
-            if refreshPage then refreshPage() end
-        end)
-    end
-end
-
-local function buildSC()
-    mkSection("☁️  SOUNDCLOUD MOBILE")
-
-    local s = Instance.new("TextLabel")
-    s.Size = UDim2.new(1, 0, 0, 26)
-    s.BackgroundTransparency = 1
-    s.Text = "Dán link m.soundcloud.com → search bài trong kho Roblox"
-    s.TextColor3 = C.textMuted
-    s.TextSize = 9
-    s.Font = Enum.Font.GothamMedium
-    s.TextWrapped = true
-    s.TextXAlignment = Enum.TextXAlignment.Left
-    s.Parent = scroll
-
-    local inpF = Instance.new("Frame")
-    inpF.Size = UDim2.new(1, 0, 0, 34)
-    inpF.BackgroundColor3 = C.panel
-    inpF.BorderSizePixel = 0
-    inpF.Parent = scroll
-    addCorner(inpF, 17)
-    addStroke(inpF, C.sc, 1.2, 0.6)
-
-    local ic = Instance.new("TextLabel")
-    ic.Size = UDim2.new(0, 26, 1, 0)
-    ic.Position = UDim2.new(0, 8, 0, 0)
-    ic.BackgroundTransparency = 1
-    ic.Text = "☁️"
-    ic.TextSize = 14
-    ic.Parent = inpF
-
-    local scBox = Instance.new("TextBox")
-    scBox.Size = UDim2.new(1, -120, 1, 0)
-    scBox.Position = UDim2.new(0, 30, 0, 0)
-    scBox.BackgroundTransparency = 1
-    scBox.Text = ""
-    scBox.PlaceholderText = "https://m.soundcloud.com/artist/track-name"
-    scBox.PlaceholderColor3 = C.textMuted
-    scBox.TextColor3 = C.text
-    scBox.TextSize = 10
-    scBox.Font = Enum.Font.GothamMedium
-    scBox.ClearTextOnFocus = false
-    scBox.Parent = inpF
-
-    local scGo = Instance.new("TextButton")
-    scGo.Size = UDim2.new(0, 54, 0, 24)
-    scGo.Position = UDim2.new(1, -58, 0.5, -12)
-    scGo.BackgroundColor3 = C.sc
-    scGo.Text = "Phát"
-    scGo.TextColor3 = C.white
-    scGo.TextSize = 10
-    scGo.Font = Enum.Font.GothamBold
-    scGo.AutoButtonColor = false
-    scGo.Parent = inpF
-    addCorner(scGo, 12)
-    scGo.Activated:Connect(function()
-        local q = parseSC(scBox.Text)
-        if q then table.insert(state.scLinks, scBox.Text); doSearch(q) end
-    end)
-
-    mkSection("🔗  LINK ĐÃ LƯU")
-
-    for i, link in ipairs(state.scLinks) do
-        local item = Instance.new("TextButton")
-        item.Size = UDim2.new(1, 0, 0, 32)
-        item.BackgroundColor3 = C.panel
-        item.Text = ""
-        item.AutoButtonColor = false
-        item.Parent = scroll
-        addCorner(item, 8)
-        item.MouseEnter:Connect(function() tween(item, 0.1, { BackgroundColor3 = C.panelHover }) end)
-        item.MouseLeave:Connect(function() tween(item, 0.1, { BackgroundColor3 = C.panel }) end)
-
-        local ic2 = Instance.new("TextLabel")
-        ic2.Size = UDim2.new(0, 24, 1, 0)
-        ic2.Position = UDim2.new(0, 6, 0, 0)
-        ic2.BackgroundTransparency = 1
-        ic2.Text = "☁️"
-        ic2.TextColor3 = C.sc
-        ic2.TextSize = 12
-        ic2.Parent = item
-
-        local nl = Instance.new("TextLabel")
-        nl.Size = UDim2.new(1, -80, 1, 0)
-        nl.Position = UDim2.new(0, 30, 0, 0)
-        nl.BackgroundTransparency = 1
-        nl.Text = link
-        nl.TextColor3 = C.text
-        nl.TextSize = 10
-        nl.Font = Enum.Font.GothamMedium
-        nl.TextXAlignment = Enum.TextXAlignment.Left
-        nl.TextTruncate = Enum.TextTruncate.AtEnd
-        nl.Parent = item
-
-        local del = Instance.new("TextButton")
-        del.Size = UDim2.new(0, 22, 0, 22)
-        del.Position = UDim2.new(1, -26, 0.5, -11)
-        del.BackgroundColor3 = C.panelLight
-        del.Text = "×"
-        del.TextColor3 = C.danger
-        del.TextSize = 14
-        del.Font = Enum.Font.GothamBold
-        del.AutoButtonColor = false
-        del.Parent = item
-        addCorner(del, 11)
-        del.MouseEnter:Connect(function() tween(del, 0.1, { BackgroundColor3 = C.danger, TextColor3 = C.white }) end)
-        del.MouseLeave:Connect(function() tween(del, 0.1, { BackgroundColor3 = C.panelLight, TextColor3 = C.danger }) end)
-        del.Activated:Connect(function()
-            table.remove(state.scLinks, i)
-            if refreshPage then refreshPage() end
-        end)
-
-        item.Activated:Connect(function()
-            local q = parseSC(link)
-            if q then doSearch(q) end
-        end)
-    end
-end
-
-local function buildPlaying()
-    if state.currentIndex == 0 or not state.tracks[state.currentIndex] then
-        local e = Instance.new("TextLabel")
-        e.Size = UDim2.new(1, 0, 0, 40)
-        e.BackgroundTransparency = 1
-        e.Text = "Chưa chọn bài nào."
-        e.TextColor3 = C.textMuted
-        e.TextSize = 11
-        e.Font = Enum.Font.GothamMedium
-        e.Parent = scroll
-        return
-    end
-
-    local t = state.tracks[state.currentIndex]
-
-    local coverWrap = Instance.new("Frame")
-    coverWrap.Size = UDim2.new(1, 0, 0, 150)
-    coverWrap.BackgroundTransparency = 1
-    coverWrap.Parent = scroll
-
-    local cover = Instance.new("Frame")
-    cover.Size = UDim2.new(0, 130, 0, 130)
-    cover.AnchorPoint = Vector2.new(0.5, 0)
-    cover.Position = UDim2.new(0.5, 0, 0, 6)
-    cover.BackgroundColor3 = C.accent
-    cover.BorderSizePixel = 0
-    cover.Parent = coverWrap
-    addCorner(cover, 14)
-    addGradient(cover, C.accent, C.accentDark, 45)
-    addStroke(cover, C.accentLight, 1.5, 0.5)
-
-    local ci = Instance.new("TextLabel")
-    ci.Size = UDim2.fromScale(1, 1)
-    ci.BackgroundTransparency = 1
-    ci.Text = "🎵"
-    ci.TextColor3 = C.white
-    ci.TextSize = 56
-    ci.Parent = cover
-
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, 0, 0, 22)
-    title.BackgroundTransparency = 1
-    title.Text = t.name
-    title.TextColor3 = C.text
-    title.TextSize = 14
-    title.Font = Enum.Font.GothamBold
-    title.TextWrapped = true
-    title.Parent = scroll
-
-    local status = Instance.new("TextLabel")
-    status.Size = UDim2.new(1, 0, 0, 18)
-    status.BackgroundTransparency = 1
-    status.Text = state.isPlaying and "▶  Đang phát..." or "⏸  Tạm dừng"
-    status.TextColor3 = state.isPlaying and C.success or C.textDim
-    status.TextSize = 11
-    status.Font = Enum.Font.GothamMedium
-    status.Parent = scroll
-end
-
-refreshPage = function()
-    for _, c in ipairs(scroll:GetChildren()) do
-        if not c:IsA("UIListLayout") then c:Destroy() end
-    end
-    highlightTab(state.page)
-
-    -- Fade in animation
-    scroll.GroupTransparency = 1
-    tween(scroll, 0.2, { GroupTransparency = 0 })
-
-    if state.page == "home"    then buildHome()
-    elseif state.page == "search"  then buildSearch()
-    elseif state.page == "sc"      then buildSC()
-    elseif state.page == "playing" then buildPlaying()
-    end
-end
-
---========= UPDATE LOOP =========
-RunService.Heartbeat:Connect(function()
-    if audio.TimeLength > 0 and not seeking then
-        seekFill.Size = UDim2.new(audio.TimePosition / audio.TimeLength, 0, 1, 0)
-        curT.Text = fmtTime(audio.TimePosition)
-        durT.Text = fmtTime(audio.TimeLength)
+        task.wait(1.5)
     end
 end)
 
 --========= KEYBOARD =========
 UIS.InputBegan:Connect(function(input, gpe)
     if gpe then return end
-    if input.KeyCode == Enum.KeyCode.Space then togglePlay()
-    elseif input.KeyCode == Enum.KeyCode.RightArrow then nextTrack()
-    elseif input.KeyCode == Enum.KeyCode.LeftArrow then prevTrack() end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        state.menuOpen = not state.menuOpen
+        win.Visible = state.menuOpen
+    end
 end)
 
 --========= INIT =========
-refreshPage()
-updateBar()
+switchPage("perf")
 
 -- Entrance animation
 win.Size = UDim2.new(0, 0, 0, 0)
-tween(win, 0.3, { Size = UDim2.new(0, W, 0, H) })
+tween(win, 0.35, { Size = UDim2.new(0, W, 0, H) }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 
 player.AncestryChanged:Connect(function(_, parent)
     if not parent then pcall(function() gui:Destroy() end) end
 end)
 
-print("DUCIOS MUSIC v4 loaded — có nút thu nhỏ ▬ và đóng ✕ ở góc phải title bar")
+print("╔══════════════════════════════════════╗")
+print("║  DUCIOS — LIÊN QUÂN EDITION v1.0     ║")
+print("║  Gold sparkle theme · 5 tabs         ║")
+print("║  RightShift: ẩn/hiện                 ║")
+print("╚══════════════════════════════════════╝")
